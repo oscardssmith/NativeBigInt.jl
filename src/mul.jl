@@ -34,18 +34,20 @@ const SQR_FPNTT_THRESHOLD = 160  # operand at least this many limbs
 # (src/belownlogn/): the OpenAI preprint's algorithm with everything that
 # only moves address bits along a tape dropped (no chunk width K, no bit
 # network, no compact controls or row reservation), the compressed h = 28
-# complex network with whole-residual children, ε = 10/61 and κ = 119/10^9;
+# complex network with whole-residual children, the fast Gaussian maps of
+# batched-23 (chirped correlation), ε = 9/20 and κ = 326/10^9;
 # see the LOGRAM_* parameters in
 # assembly.jl.  The bound holds once the construction's explicit size
 # hypotheses do, and the established multiplier is used below that: the
-# dispatch rule is BelowNLogN.size_hypotheses_ok(b), b = ⌈log2 n⌉ — d ≥ 2,
+# dispatch rule is BelowNLogN.size_hypotheses_ok(b), b = ⌈log2 n⌉ — d ≥ 3,
 # the path-wise guard Δ ≤ C_0 d^{C_1} ≤ p (C_0 = 17632, C_1 = 6/5), the
 # error chain at p = 6b, the Gaussian and prime-interval hypotheses and the
-# role-split rows — decided exactly over any Integer size.  The error chain
-# binds: γ = 2dα² ≈ 7d²√b must stay below b, which first holds for every
-# larger b from b ≈ 2^16 (n ≈ 2^(2^16) bits; the paper's γ ≤ b/4 would
-# need 2^28, its guard 2^1721, and the Turing-machine construction
-# 2^(1.15·10^13)).  No Int-sized operand reaches it (b ≤ 69).
+# role-split rows — decided exactly over any Integer size.  The fast
+# Gaussian maps bind: α = ⌊√(b/(8d))⌋ must reach α² ≥ 4d (α²θ ≥ 1), i.e.
+# b ≳ 32d², which holds for every b ≥ 1130114567001984 ≈ 2^50
+# (n ≥ 2^(2^50) bits; with ε = 10/61 and the preprint's Gaussian maps the
+# error chain bound at 2^16, and the Turing-machine construction at
+# 2^(1.15·10^13)).  No representable operand reaches it.
 # BelowNLogN.mul_belownlogn runs the same algorithm at any size (it
 # re-derives p from the paper's error bound instead of assuming n is large).
 

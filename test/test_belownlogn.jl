@@ -386,9 +386,9 @@ end
     ε, σ, λ, λp, κ = LOGRAM_EPS, LOGRAM_SIGMA, LOGRAM_LAMBDA, LOGRAM_LAMBDA_P, LOGRAM_KAPPA
     β = STOP_BETA
     # side conditions
+    @test ε == 9 // 20
     @test ε * GUARD_C1 < 1                 # guard: Δ = o(p)
-    @test ε < 1 // 4                       # γ = O(b^(1/2+2ε)) = o(b)
-    @test 1 - 2ε > 0                       # prime intervals: log r / d → ∞
+    @test 1 - 2ε > 0                       # prime intervals and α²θ ≥ 1 (b ≳ 32d²)
     @test 0 < β < 1
     # The complex time exponent with whole-residual children:
     # Ξ(σ) = Σ w_i (m/r_i)^(1-σ) ≤ Σ w_i / (1 - (1-σ) ℓ_i) < 1 with rational
@@ -420,12 +420,13 @@ end
     # layer exponents: node overhead O(1) words, so σ < λ < λ' and the leaves
     @test σ < λ < λp < 1
     @test σ + β * (1 - σ) < λp
-    # margins of the four remaining rows, all above κ; the butterflies bind
-    g = (ε * (1 - λp), 1 // 4 - 3ε / 2, 1 - ε, ε)
+    # margins of the four remaining rows (the Gaussian maps by chirped
+    # correlation at 1 - 2ε), all above κ; the butterflies bind
+    g = (ε * (1 - λp), 1 - 2ε, 1 - ε, ε)
     @test all(>(κ), g)
-    @test minimum(g) == g[1] == 7260 // (61 * 10^9)
-    @test g[1] - κ == 1 // (61 * 10^9)
-    @test κ > 1 // 2^24
+    @test minimum(g) == g[1] == 3267 // 10^10
+    @test g[1] - κ == 7 // 10^10
+    @test κ > 1 // 2^22
 end
 
 # --- synthetic transforms ----------------------------------------------------------------------
@@ -518,6 +519,42 @@ function bn_direct_RF(u::Vector{Complex{BigFloat}}, t::Vector{Int}, s::Vector{In
     out
 end
 
+@testset "Gaussian maps by chirped correlation" begin
+    rng = MersenneTwister(55)
+    p = 160; L = 3
+    for (s, t, α) in [(29, 32, 4), (13, 16, 2), (61, 64, 3)]
+        ax = AxisMaps{L}(s, t, p, α)
+        σ = big(t) // s
+        u = [GC{L}(FW{L}(rand(rng, -(big(2)^(p-2)):big(2)^(p-2))), FW{L}(rand(rng, -(big(2)^(p-2)):big(2)^(p-2)))) for _ in 1:s]
+        setprecision(BigFloat, 3p) do
+            π_ = BigFloat(pi)
+            toC(z) = Complex{BigFloat}(BigFloat(tobig(z)[1]) / big(2)^p, BigFloat(tobig(z)[2]) / big(2)^p)
+            uc = toC.(u)
+            # S' u = (2α)^-1 Σ_{j ∈ Z} e^{-π(σj - k)²/(σα)²} u_{j mod s}, summed far past the window
+            out = similar(u, t); BN.expand_line!(out, u, ax)
+            err = maximum(0:t-1) do k
+                ref = sum(exp(-π_ * BigFloat(σ * j - k)^2 / BigFloat(σ * α)^2) * uc[mod(j, s)+1]
+                          for j in fld(k * s, t)-40α:fld(k * s, t)+40α) / (2α)
+                abs(toC(out[k+1]) - ref)
+            end
+            @test err * big(2)^p < 4
+            # E u = Σ_{h ≠ 0} e^{-πα² ((σh + β_ℓ)² - β_{ℓ+h}²)} u_{ℓ+h}, β_j = v_j/s
+            β(j) = BigFloat(ax.v[mod(j, s)+1]) / s
+            out = similar(u); BN.neumann_step!(out, u, ax)
+            err = maximum(0:s-1) do ℓ
+                ref = sum(exp(-π_ * α^2 * ((BigFloat(σ) * h + β(ℓ))^2 - β(ℓ + h)^2)) * uc[mod(ℓ + h, s)+1]
+                          for h in -40:40 if h != 0)
+                abs(toC(out[ℓ+1]) - ref)
+            end
+            @test err * big(2)^p < 6
+        end
+    end
+    # Neumann terms: ⌈p/(α²θ)⌉, or the faster count under α ≥ 2, α^-2 ≤ θ ≤ 1/4
+    @test BN.neumann_terms(4, big(3) // 29, 160) == min(cld(160 * 29, 48), ceil(Int, 161 / 64 + 29 / 3))
+    @test BN.neumann_terms(1, big(1) // 3, 160) == 480                 # α < 2: the plain count
+    @test BN.neumann_terms(10, big(1) // 3, 160) == 5                   # θ > 1/4: the plain count
+end
+
 @testset "Gaussian resampling with retained permutations" begin
     rng = MersenneTwister(5)
     for (t, s) in [([32], [29]), ([8, 16], [7, 13])]
@@ -552,8 +589,9 @@ end
 
 @testset "multiplication below n log n" begin
     rng = MersenneTwister(2)
-    # d = ⌊b^(10/61)⌋ is 1 for every Int length (b ≤ 63)
-    @test Params(2^40).d == 1
+    # d = ⌊b^(9/20)⌋: several axes from b = 5 on
+    @test Params(2^40).d == 5
+    @test Params(2^40).α > 0
     @test Params(1000).p >= 6 * Params(1000).b
     for n in [1, 2, 3, 5, 8, 13, 31, 64, 100, 257, 1000], d in (nothing, 2, 3)
         x = rand(rng, big(0):big(2)^n-1); y = rand(rng, big(0):big(2)^n-1)
@@ -597,25 +635,23 @@ end
     @test belownlogn_b(2^20 + 1) == 27
     @test belownlogn_b(big(2)^1000) == 1006
     @test belownlogn_b(big(2)^1000 + 1) == 1007
-    # d = ⌊b^(10/61)⌋ by exact binary search on d^61 ≤ b^10
-    @test LOGRAM_EPS == 10 // 61
-    for b in (1, 6, 63, 68)
-        @test paper_dimension(b) == 1
-    end
-    @test paper_dimension(69) == 2                  # 69^10 ≥ 2^61 > 68^10
-    @test paper_dimension(big(2)^6100) == big(2)^1000
-    @test paper_dimension(big(2)^6100 - 1) == big(2)^1000 - 1
+    # d = ⌊b^(9/20)⌋ by exact binary search on d^20 ≤ b^9
+    @test LOGRAM_EPS == 9 // 20
+    @test all(paper_dimension(b) == 1 for b in 1:4)
+    @test paper_dimension(5) == 2                   # 5^9 ≥ 2^20 > 4^9
+    @test paper_dimension(big(2)^2000) == big(2)^900
+    @test paper_dimension(big(2)^2000 - 1) == big(2)^900 - 1
     for _ in 1:200
         b = rand(rng, 1:10^9)
         d = paper_dimension(b)
-        @test big(d)^61 <= big(b)^10 < big(d + 1)^61
+        @test big(d)^20 <= big(b)^9 < big(d + 1)^20
     end
     for _ in 1:20
         b = rand(rng, big(2)^500:big(2)^2000)
         d = paper_dimension(b)
-        @test d^61 <= b^10 < (d + 1)^61
+        @test d^20 <= b^9 < (d + 1)^20
     end
-    @test Params(2^20).d == 1
+    @test Params(2^20).d == 3
     @test Params(2^20; d=3).d == 3
     # exact d^num ≥ k^den with the floor-log fast paths and the band
     for d in 1:120, num in 1:4, k in 1:6, den in 1:14
@@ -623,19 +659,16 @@ end
     end
     @test pow_ge(big(6)^(10^6) , 9, 6, 9 * 10^6)          # band: exact powers decide
     @test !pow_ge(big(6)^(10^6) - 1, 9, 6, 9 * 10^6)
-    # the size hypotheses: d ≥ 2 from b = 69, then the error chain binds
-    # (γ ≈ 7d²√b below b); they hold in windows from b = 15511 and for every
-    # b ≥ 65747
-    @test !size_hypotheses_ok(68) && !size_hypotheses_ok(69)
-    @test !size_hypotheses_ok(4087)                       # the guard rules out d = 3
-    @test !size_hypotheses_ok(15510) && size_hypotheses_ok(15511)
-    @test !size_hypotheses_ok(30283) && size_hypotheses_ok(30284)
-    @test !size_hypotheses_ok(65746) && size_hypotheses_ok(65747)
-    @test all(size_hypotheses_ok, (2^17, 2^20, 2^30, big(2)^64, big(2)^1000))
-    # no Int-sized operand reaches the cutoff (b ≤ 69)
-    for m in (1, 2, 3, 64, 2^20, 2^40, 2^57, typemax(Int) >> 1, typemax(Int))
+    # the size hypotheses: α = ⌊√(b/(8d))⌋ must reach α² ≥ 4d (so α²θ ≥ 1),
+    # i.e. b ≳ 32d², which on the plateau d = 5941623 first holds at
+    # b = 8dc² (c = ⌈2√d⌉) and from there on for every b
+    B = big(1130114567001984)
+    @test paper_dimension(B) == 5941623 && B == 8 * 5941623 * 4876^2
+    @test !size_hypotheses_ok(B - 1) && size_hypotheses_ok(B)
+    @test all(size_hypotheses_ok, (B + 1, 2B, big(2)^52, big(2)^64, big(2)^1000))
+    @test !any(size_hypotheses_ok, (2^17, 2^30, big(2)^40, big(2)^50))
+    # no representable operand reaches the cutoff (b ≥ 2^50)
+    for m in (1, 2, 3, 64, 2^20, 2^40, 2^57, typemax(Int) >> 1, typemax(Int), big(2)^100000)
         @test !above_belownlogn_cutoff(m)
     end
-    @test !above_belownlogn_cutoff(big(2)^60000)          # b = 60006, between windows
-    @test above_belownlogn_cutoff(big(2)^70000)           # b = 70006
 end

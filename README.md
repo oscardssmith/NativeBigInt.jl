@@ -62,18 +62,19 @@ Dispatch thresholds are benchmark-tuned (`bench/bench_kernels.jl`).
   construction of the OpenAI preprint *Integer multiplication below n log n*
   (September 23, 2026), re-parametrized for Fürer's log-RAM (unit cost on
   O(log n)-bit words), where SS-C is already O(n) and this construction gives
-  **O(n / (log n)^κ) with κ = 119/10⁹ ≈ 2^−23**: everything that only moves
-  address bits along a Turing tape is dropped, the compressed h = 28 complex
-  network of Colkitt's batched-23 patch is used alone with whole-residual
-  children on its large-rank edges,
-  ε = 10/61. Chinese-remainder axis layout, Gaussian resampling
+  **O(n / (log n)^κ) with κ = 326/10⁹ ≈ 2^−21.5**: everything that only
+  moves address bits along a Turing tape is dropped, the compressed h = 28
+  complex network of Colkitt's batched-23 patch is used alone with
+  whole-residual children on its large-rank edges, the Gaussian maps are
+  chirped correlations (batched-23, PR #5), ε = 9/20. Chinese-remainder
+  axis layout, Gaussian resampling
   with both permutations retained in the transform, Bluestein chirp,
   coefficient twist, Nussbaumer synthetic transforms over Z[i][y]/(yʳ+1)
   with the simultaneous butterfly layers, signed Kronecker ring products
   through `mul!`, rounding and radix-2ᵇ carry recovery. Exact for every
   input length (p is re-derived from the paper's error chain at finite n).
   `mul!` dispatches to it where all its explicit size hypotheses hold,
-  n ≥ 2^65747 bits (b = ⌈log₂ n⌉ ≈ 2¹⁶; the binding one is the error chain),
+  n ≥ 2^(2^50) bits (the binding one is α²θ ≥ 1 for the fast Gaussian maps),
   decided by exact integer arithmetic over any `Integer` size.
   See "Multiplication below n log n" below.
 
@@ -178,13 +179,13 @@ dropped, with the parameters it forced:
 | Row | Cost | Power of p |
 |---|---|---|
 | simultaneous butterfly rounds | T ℓ d^λ′ | −ε(1−λ′) |
-| Gaussian line maps (p-bit products are O(1)) | T d √p α | −(1/4 − 3ε/2) |
+| Gaussian line maps (chirped correlation, ≤ 30d Neumann terms) | T d² log p | −(1 − 2ε) |
 | chirps, twists, CRT map | T d | −(1 − ε) |
 | packed ring products (SS-C on log n-bit words) | n log(rp)/p | −ε |
 | input, digits, carries, scaling | T | −1 |
 
 with σ < λ < λ′ and σ + β(1−σ) < λ′. Side conditions: εC₁ < 1 (guard),
-ε < 1/4 (γ = o(b)), 1 − 2ε > 0 (prime intervals).
+1 − 2ε > 0 (prime intervals, and α²θ ≥ 1 for the Gaussian maps).
 
 **Parameters** (`LOGRAM_*` in `assembly.jl`, certified exactly in
 `test_belownlogn.jl`):
@@ -233,6 +234,25 @@ with σ < λ < λ′ and σ + β(1−σ) < λ′. Side conditions: εC₁ < 1 (g
   peaks at h = 25 instead, with σ = 1 − 418/10¹² unbatched and
   1 − 135/10¹⁰ batched.
 - **Stopping.** β = 1/1000 (leaves at e¹⁰⁰⁰ < d).
+- **Fast Gaussian maps** (batched-23, eumemic's PR #5; `resampling.jl`).
+  The preprint evaluates the expansion S′ and the correction E = N − I by
+  direct windows, √p·α terms per output. Its row
+  T·d·√p·α = n·p^(−(1/4 − 3ε/2)) capped ε below 1/6. Instead:
+  - **Chirp identity.** With σ = t/s and θ = σ − 1,
+    e^{−πλ(σa+y−b)²} = e^{πλθb²} e^{−πλσθ(a+y/σ)²} e^{−πλσ(a−b+y/σ)²}. So
+    a block of outputs is one correlation of the decayed inputs with a
+    Gaussian kernel, then a scale.
+  - **Exact evaluation.** Every factor is rounded to P bits, with
+    P ≥ p + Γ + B + log L_A + 11. The correlation is computed exactly by a
+    packed integer product through `mul!`, then scaled and truncated once.
+    The tests check S′ and E against BigFloat sums over the whole lattice.
+  - **Neumann count.** The correction runs
+    n_{α,θ} = min(⌈p/(α²θ)⌉, ⌈(p+1)/(4α²) + 1/θ⌉) ≤ 30d terms, under
+    α ≥ 2 and α^−2 ≤ θ ≤ 1/4. That uses the power bound
+    ‖E^n‖ ≤ e^{πα²(1/(4θ)+1/2)}(2.01e^{−πα²σ})^n.
+  - **Parameters.** α = ⌊√(b/(8d))⌋, so γ = 2dα² ≤ b/4. α²θ ≥ 1 then
+    needs b ≳ 32d², i.e. ε < 1/2. Where these hypotheses fail at small b,
+    `Params` keeps the preprint's α.
 - **Path-wise guard.** The paper's guard (and Colkitt's stopped-depth
   version) chains every gate and all s ≈ Wm child calls of a node:
   A(e) ≤ s·A(e/m) + 64(W+m+1)³, so C₀ ≈ 2³¹¹ and C₁ = 5 − 4β + ζ. One
@@ -256,15 +276,17 @@ with σ < λ < λ′ and σ + β(1−σ) < λ′. Side conditions: εC₁ < 1 (g
     with C₀ = 17,632 and C₁ = 6/5. A dynamic program over the explicit
     side-wire networks (`path_dp`) checks q and E at h = 3, 4, and gives the
     exact depth bound the layer uses for explicit networks.
-- **Exponent.** ε = 10/61 (the Gaussian row caps ε < 1/6),
-  λ = 1 − 727/10⁹, λ′ = 1 − 726/10⁹. The butterflies bind at
-  ε(1−λ′) = 7260/(61·10⁹), and **κ = 119/10⁹ ≈ 2^−23**.
+- **Exponent.** ε = 9/20, λ = 1 − 727/10⁹, λ′ = 1 − 726/10⁹. The
+  butterflies bind at ε(1−λ′) = 3267/10¹⁰, and **κ = 326/10⁹ ≈ 2^−21.5**.
+  ε trades κ (∝ ε) against the cutoff, which needs b^(1−2ε) ≳ 32. ε = 9/20
+  puts it at b ≈ 2⁵⁰; ε = 2/5 would give 2²⁵ for 11% less κ.
 
-  | Complex network (log-RAM) | κ |
+  | log-RAM construction | κ |
   |---|---|
-  | side-wire h = 25 | 68/10¹² |
+  | side-wire h = 25, ε = 10/61 | 68/10¹² |
   | + whole-residual children | 218/10¹¹ |
   | compressed h = 28 + whole-residual children | 119/10⁹ |
+  | + fast Gaussian maps, ε = 9/20 | 326/10⁹ |
 
 So the construction multiplies in O(n/(log n)^κ) word operations, o(n).
 For comparison, the Turing-machine exponent of the same construction under
@@ -272,30 +294,27 @@ Colkitt's patch 78 is 2^−78.
 
 **Cutoff.** `BelowNLogN.size_hypotheses_ok(b)` checks every explicit size
 hypothesis exactly at b = ⌈log₂ n⌉, using worst cases over n:
-- d ≥ 2;
+- d ≥ 3, so every θ ≤ 1/4;
 - the guard Δ ≤ p;
 - the error chain at p = 6b;
-- 2 ≤ α < √p;
+- 2 ≤ α < √p and α² ≥ 4d, so α²θ ≥ 1;
 - the prime intervals and prime counts;
 - the role-split rows.
 
-The error chain binds. It needs γ = 2dα² ≈ 7d²√b below b (the paper
-states the sufficient γ ≤ b/4). The hypotheses hold in windows from
-b = 15,511 and for every b ≥ 65,747, i.e. n ≥ 2^65747 bits. The bulk
-children's larger guard (C₀ = 17,632, C₁ = 6/5) only moves the lower
-windows:
+The fast Gaussian maps' α²θ ≥ 1 binds: b ≳ 32d². It holds for every
+b ≥ 1,130,114,567,001,984 ≈ 2⁵⁰, i.e. n ≥ 2^(2^50) bits.
 
 | Cutoff from | log₂ log₂ n |
 |---|---|
 | Turing-machine construction (patch 78, K ≥ 6) | 1.15·10¹³ |
-| log-RAM, the paper's guard (C₀ ≈ 2³¹¹, C₁ ≈ 5) | ≈ 1721 |
-| log-RAM, path-wise guard, the paper's γ ≤ b/4 | ≈ 28 |
-| log-RAM, path-wise guard, exact error chain | ≈ 16 |
+| log-RAM, ε = 10/61: the paper's guard (C₀ ≈ 2³¹¹, C₁ ≈ 5) | ≈ 1721 |
+| log-RAM, ε = 10/61: path-wise guard, the paper's γ ≤ b/4 | ≈ 28 |
+| log-RAM, ε = 10/61: path-wise guard, exact error chain | ≈ 16 |
+| log-RAM, ε = 9/20 with the fast Gaussian maps | ≈ 50 |
 
 Satisfying the hypotheses is not the same as saving work. A layer's
 recursion only engages once a group holds e ≥ m selected bits, which needs
-d ≥ m = 21952, i.e. b ≥ 2⁸⁸. Between b ≈ 2¹⁶ and 2⁸⁸ every layer is still
-individual kernels.
+d ≥ m = 21952, i.e. b ≥ 2³². That is below the cutoff now.
 
 What is implemented:
 
@@ -326,13 +345,15 @@ What is implemented:
   identity R F_s = 2^γ B₀ Q F_t A, both signs), and end to end against
   `BigInt` from 1 bit to 2²⁰ bits with one, two and three axes.
 
-The parameter formulas apply at every size. They give
-d = ⌊⌈log₂ n⌉^(10/61)⌋ = 1 axis for every n up to 2^68 bits, so the
-construction degenerates to: resample the digit vector to a power-of-two
-length, chirp it, and perform the one remaining negacyclic convolution as
-four integer products through the established multiplier. Concretely, an
-n-bit product becomes twelve `mul!` calls on integers of about 150n bits,
-plus three Gaussian resamplings, which is where the time goes:
+The parameter formulas apply at every size. With ε = 9/20 they give
+d = ⌊⌈log₂ n⌉^(9/20)⌋ = 2–6 axes at practical sizes, so the timing table
+below, measured with d = 1 under the Turing-machine parametrization, is out
+of date; its d = 2, 3 rows show the trend. With one axis, the construction
+degenerates to: resample the digit vector to a power-of-two length, chirp
+it, and perform the one remaining negacyclic convolution as four integer
+products through the established multiplier. Concretely, an n-bit product
+becomes twelve `mul!` calls on integers of about 150n bits, plus three
+Gaussian resamplings:
 
 | bits | d | p | T | setup | product | `mul!` | ratio |
 |---|---|---|---|---|---|---|---|
@@ -343,9 +364,8 @@ plus three Gaussian resamplings, which is where the time goes:
 | 65k | 2 | 244 | 16384 | 3.2 s | 4.5 s | 48 µs | 93,000 |
 | 262k | 3 | 393 | 65536 | 3.7 s | 62 s | 203 µs | 304,000 |
 
-(The table was measured on the Turing-machine parametrization; at these
-sizes d and the code path are the same.) The asymptotic log-RAM saving over
-SS-C is a factor (log₂ n)^κ; at n = 2⁶⁴ that is 1 + 5·10⁻⁷.
+The asymptotic log-RAM saving over SS-C is a factor (log₂ n)^κ; at
+n = 2⁶⁴ that is 1 + 1.4·10⁻⁶.
 `bench/bench_belownlogn.jl` reproduces the table.
 `BelowNLogN.mul_belownlogn(x::NBig, y::NBig; d)` runs the algorithm directly.
 

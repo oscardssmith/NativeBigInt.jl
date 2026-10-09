@@ -55,17 +55,17 @@ cover:
 - **`src/belownlogn/`** is the preprint algorithm "Integer multiplication
   below n log n" (OpenAI, 2026-09-23), on this branch re-parametrized for
   Fürer's log-RAM (unit cost on O(log n)-bit words; arXiv 1402.1811), where
-  it gives O(n/(log n)^κ), κ = 119/10⁹: tape-only machinery (bit network,
+  it gives O(n/(log n)^κ), κ = 326/10⁹: tape-only machinery (bit network,
   chunk width K, row reservation q₀) is dropped, the compressed h = 28
   complex network (`sidecircuit.jl`, an exact port of the PR #3/#7
   producers, R = 93838) is used alone with whole-residual children on
-  large-rank edges,
-  ε = 10/61, and the exponent certificate (`LOGRAM_*` in assembly.jl) is
-  checked exactly in tests. It is exact at every size; `mul!` dispatches to
-  it where all explicit size hypotheses hold (`size_hypotheses_ok`, exact
-  integer arithmetic; the guard is path-wise, C₀ = 17632, C₁ = 6/5, and the
-  error chain binds at n ≥ 2^65747 bits, so nothing
-  representable reaches it), and it
+  large-rank edges, the Gaussian maps are batched-23's chirped
+  correlations (`resampling.jl`), ε = 9/20, and the exponent certificate
+  (`LOGRAM_*` in assembly.jl) is checked exactly in tests. It is exact at
+  every size; `mul!` dispatches to it where all explicit size hypotheses
+  hold (`size_hypotheses_ok`, exact integer arithmetic; the guard is
+  path-wise, C₀ = 17632, C₁ = 6/5, and α²θ ≥ 1 binds at n ≥ 2^(2^50) bits,
+  so nothing representable reaches it), and it
   is 10⁴–10⁵× slower than the fp NTT at every size. It is the one engine
   here that exists for correctness and faithfulness, not benchmarks; do not
   "tune" it into something else, and keep its tests (`test_belownlogn.jl`)

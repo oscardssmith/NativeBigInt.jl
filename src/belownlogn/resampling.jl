@@ -16,11 +16,11 @@
 # box is the synthetic ring convolution of synthetic.jl after twisting the
 # last coordinate by ζ^k, ζ = e^(π i / r).
 #
-# All tables (Gaussian weights, chirp phases, roots) are computed once per
-# axis with MPFR at p + 32 bits and truncated toward zero to the 2^-p grid,
-# so every table value is in the disk with error below √2 2^-p; the paper
-# charges O(p^(1+δ)) per such value through the established multiplier and
-# needs nothing more precise than that.
+# The Gaussian maps S' and E = N - I are evaluated block-wise by chirped
+# correlation (below), each block one exact packed product through the
+# established multiplier; their factors, and the chirp phases and roots,
+# are computed once per axis with MPFR.  The Neumann inverse of N runs
+# n_{α,θ} terms (neumann_terms).
 
 # --- grid constants ------------------------------------------------------------------
 
@@ -39,132 +39,189 @@ end
 
 # --- one axis -------------------------------------------------------------------------
 
+# --- chirped correlation blocks ---------------------------------------------------------
+#
+# The Gaussian maps by chirped correlation (Colkitt's batched-23 patch,
+# eumemic's PR #5, "Gaussian maps by chirped correlation").  With σ = t/s,
+# θ = σ - 1 and rational y,
+#   e^{-πλ(σa + y - b)²} = e^{πλθb²} e^{-πλσθ(a + y/σ)²} e^{-πλσ(a - b + y/σ)²},
+# so a block of sums F_b = Σ_a e^{-πλ(σa + y - b)²} f_a, 0 ≤ b < L_B, is one
+# correlation c_b = Σ_a g_a K_{a-b} of the decayed inputs g_a with the kernel
+# K_r, scaled by e^{πλθb²}.  Here every factor is rounded to P bits (an
+# input factor bounded by 2^B is scaled by 2^-B first), the correlation of the
+# integer roundings is computed exactly by packed products through the
+# established multiplier, and the result is scaled by a P-bit
+# 2^-Γ e^{πλθb²} and truncated once to the 2^-p grid.  With
+# e^{πλθb²} ≤ 2^Γ over the block and P ≥ p + Γ + B + ⌈log2 L_A⌉ + 11 every
+# output is within a few units 2^-p of the exact block sum (the lemma's
+# P ≥ p + Γ + ⌈log2(F L_A)⌉ + 11).  The factors depend only on the axis, so
+# every block is tabulated once.
+
+struct ChirpBlock
+    j0::Int                     # inputs j0, …, j0 + LA - 1 (indices periodic mod s)
+    LA::Int
+    LB::Int                     # correlation outputs b = 0, …, LB - 1
+    sel::Vector{Int}            # correlation output b of each block output
+    gfac::Vector{BigInt}        # round(2^(P-B) × input factor), per input
+    krev::BigInt                # packed kernel: slot i holds round(2^P K_{LA-1-i})
+    ksum::Vector{BigInt}        # Σ_a round(2^P K_{a-b}), per block output
+    phi::Vector{BigInt}         # round(2^P 2^-Γ e^{πλθb²}), per block output
+end
+
+# The block tables for F_b = Σ_a e^{-πλ(σ(j0+a) - c - b)²} f_{j0+a} with the
+# input factor f_j = e^{μ_j} (μ_j ≤ B log 2) times the data: a + y/σ =
+# j0 + a - c/σ.  λ, σ, θ, c and μ are exact rationals.
+function chirp_block(j0::Int, LA::Int, sel::Vector{Int}, λ::Rational{BigInt}, σ::Rational{BigInt},
+                     c::Rational{BigInt}, μ, P::Int, Γ::Int, B::Int, slot::Int)
+    θ = σ - 1
+    LB = maximum(sel) + 1
+    setprecision(BigFloat, P + B + Γ + 64) do
+        π_ = BigFloat(pi)
+        E(x) = exp(π_ * BigFloat(x))
+        r2P = big(2)^P
+        gfac = [round(BigInt, E(-λ * σ * θ * (j0 + a - c / σ)^2 + μ(j0 + a)) * r2P / big(2)^B) for a in 0:LA-1]
+        kern(r) = round(BigInt, E(-λ * σ * (r + j0 - c / σ)^2) * r2P)
+        K = Dict(r => kern(r) for r in -(LB - 1):(LA-1))
+        krev = big(0)
+        for i in 0:LA+LB-2
+            krev |= K[LA-1-i] << (slot * i)
+        end
+        ksum = [sum(K[a-b] for a in 0:LA-1) for b in sel]
+        phi = [round(BigInt, E(λ * θ * b^2) * r2P / big(2)^Γ) for b in sel]
+        ChirpBlock(j0, LA, LB, sel, gfac, krev, ksum, phi)
+    end
+end
+
+# The correlation for one block and one component: U holds the integer
+# numerators (scale 2^p) of the inputs u_{j0+a}; returns Σ_a G_a K_{a-b} for
+# the selected b, G_a = gfac_a U_a, by one packed product (G biased to be
+# nonnegative, the bias removed through the kernel sums).
+function block_correlation(bl::ChirpBlock, U::Vector{BigInt}, bias::BigInt, slot::Int)
+    X = big(0)
+    for a in bl.LA-1:-1:0
+        X = (X << slot) | (bl.gfac[a+1] * U[a+1] + bias)
+    end
+    Z = BigInt(NBig(X) * NBig(bl.krev))
+    mask = (big(1) << slot) - 1
+    return [((Z >> (slot * (bl.LA - 1 + b))) & mask) - bias * bl.ksum[i] for (i, b) in enumerate(bl.sel)]
+end
+
 struct AxisMaps{L}
     s::Int
     t::Int
     p::Int
-    F::Int                      # fractional bits of the weight tables (p + guard)
     α::Int
-    RS::Int                     # expansion window radius in source indices
-    mE::Int                     # Neumann window radius
     K::Int                      # Neumann terms
-    T1::Vector{FW{L}}           # exp(-π u²/(α t)²)/(2α) for u_c = -(t/2)+1 .. t/2  (index u_c + t/2)
-    T2::Vector{FW{L}}           # exp(-π (1 + 2u/t)/α²) for u = -t/2 .. t/2        (index u + t/2 + 1)
-    H::FW{L}                    # exp(-2π/α²)
-    TE::Vector{FW{L}}           # off-diagonal weights of N - I as a function of x = v_j + t δ:
-                                # exp(-π α² (x² - red(x)²)/s²), red(x) = x - s⌊x/s + 1/2⌋, |x| ≤ (s-1)/2 + t mE
-    xoff::Int                   # index offset: TE[x + xoff]
     Dp::Vector{FW{L}}           # 2^-(2α²-2) exp(π α² v_j²/s²) at p bits, j = 0..s-1
     q::Vector{Int}              # q_j = ⌊t j/s + 1/2⌋
     v::Vector{Int}              # v_j = t j - s q_j ∈ (-s/2, s/2]
+    # expansion S' = (2α)^-1 Σ_j e^{-πλ(σj - k)²} u_j, λ = (σα)^-2, blocks of
+    # mS outputs from 3 mS + 3 inputs (mS = ⌈√p⌉α, the window of HvdH's Lemma 4.9)
+    sblocks::Vector{ChirpBlock}
+    sP::Int; sΓ::Int; sslot::Int
+    # the correction E = N - I: (Nu)_ℓ = Σ_j e^{-πα²(σj - q_ℓ)²} e^{πα²β_j²} u_j,
+    # blocks of mE indices from 3 mE + 1 inputs (mE = ⌈√p/(2α)⌉ + 1)
+    eblocks::Vector{ChirpBlock}
+    eP::Int; eΓ::Int; eB::Int; eslot::Int
+end
+
+# Neumann terms: n = ⌈p/(α²θ)⌉, or, under α ≥ 2 and α^-2 ≤ θ ≤ 1/4, the
+# smaller of that and ⌈(p+1)/(4α²) + 1/θ⌉ (batched-23, Corollary
+# "neumann-count": ‖E^n‖ ≤ 2^-p for the power bound
+# ‖E^n‖ ≤ e^{πα²(1/(4θ)+1/2)} (2.01 e^{-πα²σ})^n).
+function neumann_terms(α::Int, θ::Rational{BigInt}, p::Int)
+    base = Int(cld(numerator(p // (α^2 * θ)), denominator(p // (α^2 * θ))))
+    (α >= 2 && α^2 * θ >= 1 && θ <= 1 // 4) || return base
+    fast = (p + 1) // (4α^2) + 1 / θ
+    return min(base, Int(cld(numerator(fast), denominator(fast))))
 end
 
 function AxisMaps{L}(s::Int, t::Int, p::Int, α::Int) where {L}
     isodd(s) && s >= 3 && ispow2(t) && s < t || throw(ArgumentError("need an odd prime s < t = 2^k"))
-    F = min(p + TABLE_GUARD, 64L - 4)
-    θ = t / s - 1
-    RS = ceil(Int, sqrt(p)) * α
-    mE = ceil(Int, sqrt(p) / (2α)) + 1
-    K = ceil(Int, p / (α^2 * θ))
+    σ = big(t) // s; θ = σ - 1
+    K = neumann_terms(α, θ, p)
     q = [fld(t * j, s) + ((2 * mod(t * j, s) >= s) ? 1 : 0) for j in 0:s-1]
     v = [t * j - s * q[j+1] for j in 0:s-1]
-    hs = (s - 1) ÷ 2
-    T1 = Vector{FW{L}}(undef, t)
-    T2 = Vector{FW{L}}(undef, t + 1)
-    xmax = hs + t * mE
-    TE = Vector{FW{L}}(undef, 2xmax + 1)
-    xoff = xmax + 1
     Dp = Vector{FW{L}}(undef, s)
-    H = setprecision(BigFloat, p + TABLE_GUARD) do
+    setprecision(BigFloat, p + TABLE_GUARD) do
         π_ = BigFloat(pi)
         a2 = BigFloat(α)^2
-        for uc in (-(t ÷ 2) + 1):(t ÷ 2)
-            T1[uc+t÷2] = grid_trunc(FW{L}, exp(-π_ * BigFloat(uc)^2 / (a2 * BigFloat(t)^2)) / (2α), F)
-        end
-        for u in -(t ÷ 2):(t ÷ 2)
-            T2[u+t÷2+1] = grid_trunc(FW{L}, exp(-π_ * (1 + 2 * BigFloat(u) / t) / a2), F)
-        end
-        for x in -xmax:xmax
-            red = x - s * fld(2x + s, 2s)          # x - s⌊x/s + 1/2⌋ ∈ (-s/2, s/2]
-            e = π_ * a2 * (BigFloat(x)^2 - BigFloat(red)^2) / BigFloat(s)^2
-            TE[x+xoff] = grid_trunc(FW{L}, exp(-e), F)
-        end
         for j in 0:s-1
             x = π_ * a2 * BigFloat(v[j+1])^2 / BigFloat(s)^2
             Dp[j+1] = grid_trunc(FW{L}, exp(x) / big(2)^(2α^2 - 2), p)
         end
-        grid_trunc(FW{L}, exp(-2π_ / a2), F)
     end
-    AxisMaps{L}(s, t, p, F, α, RS, mE, K, T1, T2, H, TE, xoff, Dp, q, v)
+    log2e(x) = setprecision(BigFloat, 128) do
+        ceil(Int, BigFloat(pi) * BigFloat(x) / log(BigFloat(2))) + 1
+    end
+    # expansion blocks
+    mS = ceil(Int, sqrt(p)) * α
+    λS = 1 // (σ * α)^2
+    sΓ = log2e(λS * θ * (mS - 1)^2)
+    sP = p + sΓ + Base.top_set_bit(3mS + 3) + 12
+    sslot = 2sP + p + 6 + Base.top_set_bit(3mS + 3)
+    sblocks = ChirpBlock[]
+    for k0 in 0:mS:t-1
+        nout = min(mS, t - k0)
+        j0 = fld(k0 * s, t) - mS
+        push!(sblocks, chirp_block(j0, 3mS + 3, collect(0:nout-1), λS, σ, big(k0) // 1,
+                                   j -> 0, sP, sΓ, 0, sslot))
+    end
+    # correction blocks; the input factor e^{πα²β_j²} ≤ 2^B, β_j = v_j/s periodic
+    mE = ceil(Int, sqrt(p) / (2α)) + 1
+    λE = big(α)^2 // 1
+    eB = ceil(Int, 1.14 * α^2) + 1
+    β(j) = big(v[mod(j, s)+1]) // s
+    sels = [[q[ℓ+1] - q[ℓ0+1] for ℓ in ℓ0:min(ℓ0 + mE, s)-1] for ℓ0 in 0:mE:s-1]
+    eΓ = log2e(λE * θ * maximum(maximum, sels)^2)
+    eP = p + eΓ + eB + Base.top_set_bit(3mE + 1) + 12
+    eslot = 2eP + p + 6 + Base.top_set_bit(3mE + 1)
+    eblocks = ChirpBlock[]
+    for (i, ℓ0) in enumerate(0:mE:s-1)
+        push!(eblocks, chirp_block(ℓ0 - mE, 3mE + 1, sels[i], λE, σ, big(q[ℓ0+1]) // 1,
+                                   j -> λE * β(j)^2, eP, eΓ, eB, eslot))
+    end
+    AxisMaps{L}(s, t, p, α, K, Dp, q, v, sblocks, sP, sΓ, sslot, eblocks, eP, eΓ, eB, eslot)
 end
 
-# truncated product of two F-bit fixed-point fractions
-@inline function mulF(a::FW{L}, b::FW{L}, F::Int, ::Type{FW{L2}}) where {L,L2}
-    resize(FW{L}, trunc_shr(resize(FW{L2}, a) * resize(FW{L2}, b), F))
-end
-
-# Expansion Ã = S̃': the s values at `src` (stride `st`) to t values at `dst`.
+# Expansion Ã = S̃': the s values at `src` to t values at `dst`.  A block's
+# outputs are (2α)^-1 Φ_b c_b 2^(Γ - 3P) in units of 2^-p, truncated toward
+# zero once.
 function expand_line!(dst::AbstractVector{GC{L}}, src::AbstractVector{GC{L}}, ax::AxisMaps{L}) where {L}
-    s, t, F = ax.s, ax.t, ax.F
-    L2 = 2L + 1
-    W2 = FW{L2}
-    @inbounds for k in 0:t-1
-        # center j_c with u_c = t j_c - s k ∈ (-t/2, t/2]
-        jc = fld(s * k, t)
-        uc = t * jc - s * k
-        if uc <= -(t ÷ 2)
-            jc += 1; uc += t
+    s, p = ax.s, ax.p
+    bias = big(1) << (ax.sP + p + 2)
+    den = big(2ax.α) << (3ax.sP - ax.sΓ)
+    k = 0
+    for bl in ax.sblocks
+        ins = [src[mod(bl.j0 + a, s)+1] for a in 0:bl.LA-1]
+        cre = block_correlation(bl, [BigInt(z.re) for z in ins], bias, ax.sslot)
+        cim = block_correlation(bl, [BigInt(z.im) for z in ins], bias, ax.sslot)
+        for i in eachindex(bl.sel)
+            dst[k+1] = GC{L}(FW{L}(div(bl.phi[i] * cre[i], den)), FW{L}(div(bl.phi[i] * cim[i], den)))
+            k += 1
         end
-        accr = zero(W2); acci = zero(W2)
-        # rightward from the center
-        w = ax.T1[uc+t÷2]
-        g = ax.T2[uc+t÷2+1]
-        j = jc
-        while j <= jc + ax.RS && !iszero(w)
-            z = src[mod(j, s)+1]
-            accr += resize(W2, w) * resize(W2, z.re)
-            acci += resize(W2, w) * resize(W2, z.im)
-            w = mulF(w, g, F, W2)
-            g = mulF(g, ax.H, F, W2)
-            j += 1
-        end
-        # leftward: ratios exp(-(A(2i+1) - B)) start at T2[-u_c]
-        g = ax.T2[-uc+t÷2+1]
-        w = mulF(ax.T1[uc+t÷2], g, F, W2)
-        g = mulF(g, ax.H, F, W2)
-        j = jc - 1
-        while j >= jc - ax.RS && !iszero(w)
-            z = src[mod(j, s)+1]
-            accr += resize(W2, w) * resize(W2, z.re)
-            acci += resize(W2, w) * resize(W2, z.im)
-            w = mulF(w, g, F, W2)
-            g = mulF(g, ax.H, F, W2)
-            j -= 1
-        end
-        dst[k+1] = GC{L}(resize(FW{L}, trunc_shr(accr, F)), resize(FW{L}, trunc_shr(acci, F)))
     end
     return dst
 end
 
-# Ẽ z for z ∈ D_p^s, truncated to the grid.  N = C T D has entries
-# exp(-π α² (t j'/s - q_j)²) e^{π α² β_{j'}²} at (j, j'); the diagonal is 1 and
-# the entry at j' = j + δ is W(v_j + t δ) with W(x) = exp(-π α² (x² - red(x)²)/s²).
+# Ẽ z for z ∈ D_p^s, truncated to the grid: (N z)_ℓ by chirped blocks, whose
+# j = ℓ term is exactly z_ℓ, minus z_ℓ.
 function neumann_step!(out::Vector{GC{L}}, z::Vector{GC{L}}, ax::AxisMaps{L}) where {L}
-    s, F = ax.s, ax.F
-    L2 = 2L + 1
-    W2 = FW{L2}
-    @inbounds for j in 0:s-1
-        vj = ax.v[j+1]
-        accr = zero(W2); acci = zero(W2)
-        for δ in 1:ax.mE
-            wplus = ax.TE[vj+ax.t*δ+ax.xoff]
-            wminus = ax.TE[vj-ax.t*δ+ax.xoff]
-            zp = z[mod(j + δ, s)+1]
-            zm = z[mod(j - δ, s)+1]
-            accr += resize(W2, wplus) * resize(W2, zp.re) + resize(W2, wminus) * resize(W2, zm.re)
-            acci += resize(W2, wplus) * resize(W2, zp.im) + resize(W2, wminus) * resize(W2, zm.im)
+    s, p = ax.s, ax.p
+    bias = big(1) << (ax.eP + p + 2)
+    sh = 3ax.eP - ax.eΓ - ax.eB
+    ℓ = 0
+    for bl in ax.eblocks
+        ins = [z[mod(bl.j0 + a, s)+1] for a in 0:bl.LA-1]
+        cre = block_correlation(bl, [BigInt(w.re) for w in ins], bias, ax.eslot)
+        cim = block_correlation(bl, [BigInt(w.im) for w in ins], bias, ax.eslot)
+        for i in eachindex(bl.sel)
+            zl = z[ℓ+1]
+            re = div(bl.phi[i] * cre[i] - (BigInt(zl.re) << sh), big(1) << sh)
+            im = div(bl.phi[i] * cim[i] - (BigInt(zl.im) << sh), big(1) << sh)
+            out[ℓ+1] = GC{L}(FW{L}(re), FW{L}(im))
+            ℓ += 1
         end
-        out[j+1] = GC{L}(resize(FW{L}, trunc_shr(accr, F)), resize(FW{L}, trunc_shr(acci, F)))
     end
     return out
 end

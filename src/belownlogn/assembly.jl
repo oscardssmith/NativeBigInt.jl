@@ -13,13 +13,15 @@
 #
 # Parameters.  The paper fixes b = ⌈log2 n⌉, p = 6b, d = ⌊b^ε⌋, T ∈ [4n/b,
 # 8n/b), r = 2^⌈log2(T)/d⌉, prime source lengths
-# s_i ∈ ((1-2η) t_i, (1-η) t_i] with η = 1/(4d), α = ⌈(12 d² b)^(1/4)⌉ and
-# γ = 2 d α², and proves every bound for all sufficiently large n.  The
-# log-RAM choice of ε is below (LOGRAM_*).  Here every input length has to
-# work, so:
-#   * d follows the formula d = ⌊b^(10/61)⌋ (which is 1 for every b ≤ 68,
-#     i.e. for every n up to 2^68 bits) unless overridden, and is clamped so
-#     that every axis has length ≥ 2;
+# s_i ∈ ((1-2η) t_i, (1-η) t_i] with η = 1/(4d), and, with the fast
+# Gaussian maps of batched-23 (PR #5), α = ⌊√(b/(8d))⌋ and γ = 2 d α² ≤ b/4;
+# it proves every bound for all sufficiently large n.  The log-RAM choice of
+# ε is below (LOGRAM_*).  Here every input length has to work, so:
+#   * d follows the formula d = ⌊b^(9/20)⌋ unless overridden, and is clamped
+#     so that every axis has length ≥ 2;
+#   * α is the paper's when its resampling hypotheses (α ≥ 2,
+#     α^-2 ≤ θ_i ≤ 1/4) hold, and the preprint's ⌈(12 d² b)^(1/4)⌉ otherwise
+#     (small b), whose Neumann count needs only α⁴θ_i > p;
 #   * the prime intervals are widened downward when the paper's interval is
 #     empty at small t, and T is doubled if the product S then fails to cover
 #     the product degree;
@@ -70,10 +72,15 @@ end
 # powers of p (T = Θ(n/p) coefficients):
 #
 #   simultaneous butterfly rounds   T ℓ d^λ'       -ε(1-λ')
-#   Gaussian line maps              T d √p α       -(1/4 - 3ε/2)
+#   Gaussian line maps              T d² log p     -(1 - 2ε)
 #   chirps, twists, CRT map         T d            -(1 - ε)
 #   packed ring products            n log(rp)/p    -ε   (SS-C on log n-bit words)
 #
+# The Gaussian maps are chirped correlations (resampling.jl): a block of m
+# outputs is one packed product of O(m) words, O(log p) words per output,
+# and the correction runs n_{α,θ} ≤ 30d Neumann terms, so each of the d
+# axes costs O(d log p) words per coefficient (the preprint's direct
+# windows cost √p α = p^(3/4+ε/2) and capped ε < 1/6).
 # with λ' above the layer exponents: the node overhead is O(1) words per
 # coefficient, so the layer costs O(d^λ') for any λ' > max(σ, σ + β(1-σ)),
 # where σ is the time exponent of the h = 28 compressed complex recursion
@@ -84,16 +91,17 @@ end
 # (certified in the tests; batched-23 certified 1 - 7/10^7 for the same
 # network).  The total is O(n / (log n)^κ) for κ below every margin; the
 # strict gap absorbs the fixed powers of log p.  Side conditions: ε C_1 < 1
-# (guard, so Δ = o(p)), ε < 1/4 (γ = o(b)) and 1 - 2ε > 0 (prime
-# intervals).
-const LOGRAM_EPS = 10 // 61
+# (guard, so Δ = o(p)) and 1 - 2ε > 0 (the prime intervals and
+# α²θ ≥ 1, i.e. b ≳ 32 d²).  ε trades κ against the cutoff: the binding
+# hypothesis b^(1-2ε) ≳ 32 puts it near log2 b = 50 at ε = 9/20.
+const LOGRAM_EPS = 9 // 20
 const LOGRAM_SIGMA = 1 - 728 // 10^9
 const LOGRAM_LAMBDA = 1 - 727 // 10^9
 const LOGRAM_LAMBDA_P = 1 - 726 // 10^9
-const LOGRAM_KAPPA = 119 // 10^9
+const LOGRAM_KAPPA = 326 // 10^9
 
-# d = ⌊b^ε⌋ with ε = 10/61, found as the paper prescribes: binary search with
-# exact comparisons d^61 ≤ b^10.  Works for any Integer b ≥ 1 and returns its type.
+# d = ⌊b^ε⌋ with ε = 9/20, found as the paper prescribes: binary search with
+# exact comparisons d^20 ≤ b^9.  Works for any Integer b ≥ 1 and returns its type.
 function paper_dimension(b::Integer)
     b >= 1 || throw(ArgumentError("b must be positive"))
     num, den = numerator(LOGRAM_EPS), denominator(LOGRAM_EPS)
@@ -174,7 +182,7 @@ function Params(n::Int; d::Union{Nothing,Int}=nothing)
     n >= 1 || throw(ArgumentError("n must be positive"))
     b = lg(n)
     q = cld(n, b)
-    # d = ⌊b^ε⌋ with ε = 10/61, which is 1 for every b ≤ 68
+    # d = ⌊b^ε⌋ with ε = 9/20
     d_req = d === nothing ? Int(paper_dimension(b)) : d
     d_req >= 1 || throw(ArgumentError("d must be positive"))
     T = 1 << ndigits(cld(4n, b) - 1, base=2)      # power of two in [4n/b, 8n/b)
@@ -196,8 +204,14 @@ function Params(n::Int; d::Union{Nothing,Int}=nothing)
         if !(S > 2q - 2)                            # no wraparound of the degree-(2q-2) product
             T <<= 1; continue
         end
-        α = ceil(Int, (12 * dd^2 * b)^(1 / 4))
-        while α^4 < 12 * dd^2 * b; α += 1; end
+        # α = ⌊√(b/(8d))⌋ under α ≥ 2 and α^-2 ≤ θ_i = t_i/s_i - 1 ≤ 1/4,
+        # else the preprint's ⌈(12 d² b)^(1/4)⌉ (α⁴θ_i > p)
+        α = isqrt(fld(b, 8dd))
+        α_paper = α >= 2 && all(α^2 * (t[i] - s[i]) >= s[i] && 4 * (t[i] - s[i]) <= s[i] for i in 1:dd)
+        if !α_paper
+            α = ceil(Int, (12 * dd^2 * b)^(1 / 4))
+            while α^4 < 12 * dd^2 * b; α += 1; end
+        end
         γ = 2 * dd * α^2
         p = 6b
         while !error_chain_ok(p, b, dd, T, S, γ)
@@ -205,7 +219,7 @@ function Params(n::Int; d::Union{Nothing,Int}=nothing)
         end
         # width: grid numerators ≤ 2^p plus the exact scales by S and 2^(2b+4) S
         L = cld(p + 4b + 16, 64)
-        return Params(n, b, q, p, dd, T, r, t, s, S, α, γ, L, primes_paper && p == 6b)
+        return Params(n, b, q, p, dd, T, r, t, s, S, α, γ, L, primes_paper && α_paper && p == 6b)
     end
 end
 
@@ -213,36 +227,36 @@ end
 #
 # The construction's explicit size hypotheses at input-length exponent
 # b = ⌈log2 n⌉ with the formula parameters p = 6b, d = ⌊b^ε⌋,
-# α = ⌈(12 d² b)^(1/4)⌉, γ = 2dα², checked exactly for any Integer b.  Every
-# term that depends on n beyond b uses its worst case over n ∈ (2^(b-1), 2^b]:
+# α = ⌊√(b/(8d))⌋, γ = 2dα², checked exactly for any Integer b.  Every term
+# that depends on n beyond b uses its worst case over n ∈ (2^(b-1), 2^b]:
 # log2 T ≥ b + 1 - ⌈log2 b⌉ and S < T ≤ 2^(b+3).
-#   * d ≥ 2 (so η = 1/(4d) < 1/4), first at b = 69;
+#   * d ≥ 3, so every θ_i < 2η/(1 - 2η) = 1/(2d - 1) ≤ 1/4 (η = 1/(4d));
 #   * the path-wise guard Δ ≤ C_0 d^{C_1} ≤ p (layers.jl);
 #   * the error chain at p = 6b.  With 2dp² ≤ 2^(b+3) (b ≥ 20), E_s ≤
 #     2^(γ+b+3)(8b+25) and the final error 2^(2b+4) S² (3E_s + 2) 2^-p is at
 #     most 2^(γ+13-b)(24b+76), below 1/2 when γ + 14 + ⌈log2(24b+76)⌉ ≤ b;
-#     the disk margins (below 10^-3) then hold with room.  (The paper states
-#     the sufficient γ ≤ b/4 instead, which needs b ≈ 2^28 at ε = 10/61.)
-#   * Gaussian resampling: 2 ≤ α < √p, p > 100 (θ > p/α^4 follows from
-#     α^4 ≥ 12d²b and d ≥ 2);
+#     the disk margins (below 10^-3) then hold with room.  (γ ≤ b/4 always
+#     holds for this α.)
+#   * Gaussian resampling (batched-23's lemma): 2 ≤ α < √p, p > 100, and
+#     α²θ_i ≥ 1, which θ_i > η = 1/(4d) gives from α² ≥ 4d;
 #   * the prime intervals at x = r/2 (the smaller): log x > 8d, with
 #     log 2 > 693/1000, and at least d primes there, x > 8d² log x;
 #   * rows for the role split: the ℓ polynomial-index bits supply W^k0 rows,
 #     m^k0 ≥ d bounding the recursion depth of every piece.
 # The band bounds of the layer interface (b/2 ≤ log2 T ≤ b etc.) hold from
-# b = 69 on.
+# b = 69 on.  α² ≥ 4d and α² ≤ b/(8d) force b ≥ 32d², and d ≥ b^ε/2, so
+# b^(1-2ε) ≥ 8: no b < 2^30 qualifies, which every Int-sized operand meets.
 function size_hypotheses_ok(b::Integer)
-    b >= 69 || return false                           # d = 1 below
+    b >= 1 << 30 || return false
     d = paper_dimension(b)
+    d >= 3 || return false
     p = 6b
     num, den = numerator(GUARD_C1), denominator(GUARD_C1)
     big(GUARD_C0)^den * big(d)^num <= big(p)^den || return false
-    x = 12 * big(d)^2 * b
-    α = isqrt(isqrt(x))
-    α^4 < x && (α += 1)
+    α = isqrt(fld(b, 8d))
     γ = 2d * α^2
     γ + 14 + Base.top_set_bit(24b + 76) <= b || return false
-    2 <= α && α^2 < p && p > 100 || return false
+    2 <= α && α^2 < p && p > 100 && α^2 >= 4d || return false
     ℓ = cld(b + 1 - Base.top_set_bit(b - 1), d)        # ℓ ≥ ⌈log2 T / d⌉ for every n
     693 * (ℓ - 1) > 8000 * d || return false
     ℓ - 1 >= Base.top_set_bit(8 * big(d)^2 * (ℓ - 1)) || return false    # 2^(ℓ-1) > 8d²(ℓ-1)
