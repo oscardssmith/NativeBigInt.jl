@@ -198,7 +198,7 @@ LayerCtx(c::PairedCubeCounts, d::Int, p::Int; leaf::Int=stop_width(d)) =
              Dict{Tuple{Int,Int},Tuple{Vector{F2Vec},Vector{Int}}}())
 isbulk(ctx::LayerCtx, a::Integer) = ctx.bulk_lo <= a <= ctx.bulk_hi
 # The layer's network: the paired-cube network (sidecircuit.jl, m = 66,
-# σ = 1 - 5110/10^7 with every residual one child).  The compressed h = 28
+# σ = 1 - 5137/10^7 with every residual one child).  The compressed h = 28
 # network above (σ = 1 - 728/10^9) and the side-wire motifs remain as
 # runnable or checkable instances.
 const PAPER_NETWORK = PairedCubeCounts()
@@ -222,7 +222,9 @@ paper_layer_ctx(d::Int, p::Int) = LayerCtx(PAPER_NETWORK, d, p)
 # many wide children and this guard does not apply; the layer's constants
 # are that construction's semantic guard (completed children have bounded
 # exact coefficients), C_1 = 1 and C_0 < 2^39206 (PR #152's certificate
-# value, 39206 bits).  They only place the cutoff.
+# value, 39206 bits; C_0 = 32 m B^2 increases with R, W, s and the
+# literal and readout charges, all of which birth-cut reuse only lowers).
+# They only place the cutoff.
 const GUARD_C1 = 1 // 1
 const GUARD_C0 = big(2)^39206
 function guard_c0(c::Union{MotifCounts,CompressedCounts})

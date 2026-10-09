@@ -179,13 +179,14 @@ end
 @testset "paired-cube network (closed form)" begin
     pc = PAPER_NETWORK
     # per vertex: W_0 = 2v + R, rank mass m W_0 - 2v + 3ℓ with ℓ = h(h - 2), h = 22
-    @test (pc.m, pc.v, pc.R, pc.W0) == (66, 1320, 18473, 21113)
+    # (990 birth-cut reuses: R 18473 → 17483, 3630 → 2640 gauge children)
+    @test (pc.m, pc.v, pc.R, pc.W0) == (66, 1320, 17483, 20123)
     @test pc.v == 8 * binomial(11, 3)
-    @test BN.rank_mass(pc) == 1392138 && BN.deficit(pc) == 1320 == 2pc.v - 3 * 22 * 20
+    @test BN.rank_mass(pc) == 1326798 && BN.deficit(pc) == 1320 == 2pc.v - 3 * 22 * 20
     @test maximum(keys(pc.children)) == 54 < pc.m
-    @test pc.children[54] == 3630                     # gauge corrections, 3·18 wide
-    # |O(66, 2)| = 2^(2n-1) |Sp(2n-2, 2)|; the certificate's W has 2159 bits
-    @test pc.W == pc.G * pc.W0 && ndigits(pc.W, base=2) == 2159
+    @test pc.children[54] == 3630 - 990               # gauge corrections, 3·18 wide
+    # |O(66, 2)| = 2^(2n-1) |Sp(2n-2, 2)|; |G| has 2145 bits
+    @test pc.W == pc.G * pc.W0 && ndigits(pc.G, base=2) == 2145
     @test pc.G % big(2)^(65 + 32^2) == 0 && isodd(pc.G >> (65 + 32^2))
 end
 
@@ -409,10 +410,10 @@ end
     # The complex time exponent with whole-residual children:
     # Ξ(σ) = Σ w_i (m/r_i)^(1-σ) ≤ Σ w_i / (1 - (1-σ) ℓ_i) < 1 with rational
     # ℓ_i ≥ log(m/r_i), from e^x ≤ 1/(1-x).  The layer's paired-cube network
-    # at σ = 1 - 5110/10^7 (every residual one child), and for the record the
+    # at σ = 1 - 5137/10^7 (every residual one child), and for the record the
     # compressed h = 28 network at 1 - 728/10^9 (bulk: the bank joins and
     # stage-2 exits) and the side-wire h = 25 network at 1 - 135/10^10.
-    @test 1 - σ == 5110 // 10^7
+    @test 1 - σ == 5137 // 10^7
     pc = PAPER_NETWORK
     setprecision(BigFloat, 512) do
         upr(x) = rationalize(BigInt, x; tol=big(2)^-420) + big(1) // big(2)^400
@@ -453,8 +454,8 @@ end
     # correlation at 1 - 2ε), all above κ; the butterflies bind
     g = (ε * (1 - λp), 1 - 2ε, 1 - ε, ε)
     @test all(>(κ), g)
-    @test minimum(g) == g[1] == 22968 // 10^8
-    @test g[1] - κ == 8 // 10^8
+    @test minimum(g) == g[1] == 46179 // (2 * 10^8)
+    @test g[1] - κ == 19 // (2 * 10^8)
     @test 1 // 2^13 < κ < 1 // 2^12
 end
 

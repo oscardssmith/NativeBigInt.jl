@@ -537,11 +537,24 @@ end
 # orthogonal h-blocks of the m = 3h = 66 address space.  Invocation vertices
 # run over G = O(66, 2), so W = |G| (2v + R).  Only the per-vertex child list
 # enters the moment: local internal and data children of width ≤ 20, 2v final
-# rank-two complements, and 3630 gauge corrections of width 54.  The deficit
-# per data pair is 2 - 9/(p - 2) (copied-center loss h(h - 2) per word), so
+# rank-two complements, and gauge corrections of width 54.  The deficit per
+# data pair is 2 - 9/(p - 2) (copied-center loss h(h - 2) per word), so
 # p = 11 also maximizes the complex saving alone (p = 12: 1 - 4853/10^7,
 # p = 10: ≈ 1 - 4.80·10^-4).  Its scalars lie on a dyadic grid times 3^-K,
 # so the closed form has no runnable instance here.
+#
+# The instance is the producer's own (unchanged modules, compiler and gauge
+# selection; a maximum carrier matching, 3472 links like the frozen one)
+# composed with compensated birth-cut reuse (jamesyc's operation, PR #124):
+# 990 auxiliary roles whose last gate lies in the first center phase, final
+# frame E, are reborn as gauged roles B with birth frame σ_B ⊇ E.  B's
+# existing negative old-value readout cancels the donor's actual value, the
+# virtual program and every response D_B are unchanged, and E ⊆ σ_B is one
+# child of rank dim σ_B - dim E for any nested subspaces (the general
+# Clifford-frame lemma), so each merge replaces the donor's exits (h - e)×3
+# and B's gauge child 3 dim σ_B by (dim σ_B - e)×3 with one role fewer:
+# R 18473 → 17483, deficit unchanged.  No scalar coefficient, denominator or
+# mixer operation is added, so the semantic guard's inputs only shrink.
 struct PairedCubeCounts
     m::Int
     v::Int
@@ -554,11 +567,11 @@ end
 function PairedCubeCounts()
     # |O(2n, 2)| = 2^(2n-1) |Sp(2n-2, 2)|, |Sp(2k, 2)| = 2^(k^2) ∏ (2^(2i) - 1)
     G = big(2)^65 * big(2)^(32^2) * prod(big(2)^(2i) - 1 for i in 1:32)
-    ch = Dict(1 => 59292, 2 => 58071, 3 => 23694, 4 => 20973, 5 => 16770, 6 => 5652,
-              7 => 3801, 8 => 5250, 9 => 2658, 10 => 3171, 11 => 939, 12 => 4536,
-              13 => 2121, 14 => 5178, 15 => 3075, 16 => 837, 17 => 9438, 18 => 8910,
-              19 => 1980, 20 => 2046, 54 => 3630)
-    v, R = 1320, 18473
+    ch = Dict(1 => 59343, 2 => 58044, 3 => 23676, 4 => 20757, 5 => 17121, 6 => 5553,
+              7 => 3810, 8 => 5208, 9 => 2844, 10 => 3030, 11 => 999, 12 => 4476,
+              13 => 2202, 14 => 6297, 15 => 3057, 16 => 2772, 17 => 9318, 18 => 7920,
+              19 => 1980, 20 => 66, 54 => 2640)
+    v, R = 1320, 17483
     PairedCubeCounts(66, v, R, 2v + R, G, G * (2v + R), ch)
 end
 # per-vertex rank mass and deficit: W0 m - s = 2v - 3ℓ, ℓ = h(h - 2) = 440
