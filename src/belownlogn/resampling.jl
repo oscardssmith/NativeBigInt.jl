@@ -6,21 +6,21 @@
 # the Harvey–van der Hoeven resampling identity reads, in the paper's form
 # with both coordinate permutations retained,
 #
-#     P_s F_s = 2^(2α²) B_0 P_t F_t A,     (P_s u)_j = u_{t j},  (P_t v)_k = v_{-s k},
+#     P_s F_s = 2^(2u+j+1) B_0 P_t F_t A,     (P_s u)_j = u_{t j},  (P_t v)_k = v_{-s k},
 #
-# with contractions A = S/2 (Gaussian expansion to length t) and
-# B_0 = D' J' C (selection of the nearest coordinates, the Neumann inverse of
-# N = C T D, and a diagonal scale).  Tensored over the d axes this gives
-# R F_s = 2^γ B_0 Q F_t A with γ = 2 d α², and Q F_t is Bluestein's chirp:
+# with u = α², contractions A = S/2 (Gaussian expansion to length t) and
+# B_0 = D 2^(-2u) N⁻¹ 2^(-j) C (selection of the nearest coordinates, the
+# phase-cell inverse of N = C T D with j = ⌈log2(32p)⌉, and a diagonal
+# scale).  Tensored over the d axes this gives R F_s = 2^γ B_0 Q F_t A with
+# γ = d(2u + j + 1), and Q F_t is Bluestein's chirp:
 # Q F_t u = ā · (a * (ā · u)) / T.  The cyclic convolution on the power-of-two
 # box is the synthetic ring convolution of synthetic.jl after twisting the
 # last coordinate by ζ^k, ζ = e^(π i / r).
 #
-# The Gaussian maps S' and E = N - I are evaluated block-wise by chirped
-# correlation (below), each block one exact packed product through the
-# established multiplier; their factors, and the chirp phases and roots,
-# are computed once per axis with MPFR.  The Neumann inverse of N runs
-# n_{α,θ} terms (neumann_terms).
+# The Gaussian map S' is evaluated block-wise by chirped correlation (below),
+# each block one exact packed product through the established multiplier;
+# its factors, and the chirp phases and roots, are computed once per axis
+# with MPFR.  N⁻¹ is the phase-cell inverse (phasecell.jl).
 
 # --- grid constants ------------------------------------------------------------------
 
@@ -111,35 +111,25 @@ struct AxisMaps{L}
     t::Int
     p::Int
     α::Int
-    K::Int                      # Neumann terms
-    Dp::Vector{FW{L}}           # 2^-(2α²-2) exp(π α² v_j²/s²) at p bits, j = 0..s-1
+    jn::Int                     # N⁻¹ normalization 2^-j, j = ⌈log2(32p)⌉
+    Dp::Vector{FW{L}}           # 2^-(2α²) exp(π α² v_j²/s²) at p bits, j = 0..s-1
     q::Vector{Int}              # q_j = ⌊t j/s + 1/2⌋
     v::Vector{Int}              # v_j = t j - s q_j ∈ (-s/2, s/2]
     # expansion S' = (2α)^-1 Σ_j e^{-πλ(σj - k)²} u_j, λ = (σα)^-2, blocks of
     # mS outputs from 3 mS + 3 inputs (mS = ⌈√p⌉α, the window of HvdH's Lemma 4.9)
     sblocks::Vector{ChirpBlock}
     sP::Int; sΓ::Int; sslot::Int
-    # the correction E = N - I: (Nu)_ℓ = Σ_j e^{-πα²(σj - q_ℓ)²} e^{πα²β_j²} u_j,
-    # blocks of mE indices from 3 mE + 1 inputs (mE = ⌈√p/(2α)⌉ + 1)
-    eblocks::Vector{ChirpBlock}
-    eP::Int; eΓ::Int; eB::Int; eslot::Int
+    pc::PhaseCells              # N⁻¹
 end
 
-# Neumann terms: n = ⌈p/(α²θ)⌉, or, under α ≥ 2 and α^-2 ≤ θ ≤ 1/4, the
-# smaller of that and ⌈(p+1)/(4α²) + 1/θ⌉ (batched-23, Corollary
-# "neumann-count": ‖E^n‖ ≤ 2^-p for the power bound
-# ‖E^n‖ ≤ e^{πα²(1/(4θ)+1/2)} (2.01 e^{-πα²σ})^n).
-function neumann_terms(α::Int, θ::Rational{BigInt}, p::Int)
-    base = Int(cld(numerator(p // (α^2 * θ)), denominator(p // (α^2 * θ))))
-    (α >= 2 && α^2 * θ >= 1 && θ <= 1 // 4) || return base
-    fast = (p + 1) // (4α^2) + 1 / θ
-    return min(base, Int(cld(numerator(fast), denominator(fast))))
-end
+# the normalization exponent j = ⌈log2(32p)⌉ and the tensor scale γ = d(2u + j + 1)
+inverse_scale(p::Int) = Base.top_set_bit(32p - 1)
+resampling_gamma(d::Int, α::Int, p::Int) = d * (2α^2 + inverse_scale(p) + 1)
 
 function AxisMaps{L}(s::Int, t::Int, p::Int, α::Int) where {L}
     isodd(s) && s >= 3 && ispow2(t) && s < t || throw(ArgumentError("need an odd prime s < t = 2^k"))
     σ = big(t) // s; θ = σ - 1
-    K = neumann_terms(α, θ, p)
+    pc = PhaseCells(s, t, p, α^2)
     q = [fld(t * j, s) + ((2 * mod(t * j, s) >= s) ? 1 : 0) for j in 0:s-1]
     v = [t * j - s * q[j+1] for j in 0:s-1]
     Dp = Vector{FW{L}}(undef, s)
@@ -148,7 +138,7 @@ function AxisMaps{L}(s::Int, t::Int, p::Int, α::Int) where {L}
         a2 = BigFloat(α)^2
         for j in 0:s-1
             x = π_ * a2 * BigFloat(v[j+1])^2 / BigFloat(s)^2
-            Dp[j+1] = grid_trunc(FW{L}, exp(x) / big(2)^(2α^2 - 2), p)
+            Dp[j+1] = grid_trunc(FW{L}, exp(x) / big(2)^(2α^2), p)
         end
     end
     log2e(x) = setprecision(BigFloat, 128) do
@@ -167,21 +157,7 @@ function AxisMaps{L}(s::Int, t::Int, p::Int, α::Int) where {L}
         push!(sblocks, chirp_block(j0, 3mS + 3, collect(0:nout-1), λS, σ, big(k0) // 1,
                                    j -> 0, sP, sΓ, 0, sslot))
     end
-    # correction blocks; the input factor e^{πα²β_j²} ≤ 2^B, β_j = v_j/s periodic
-    mE = ceil(Int, sqrt(p) / (2α)) + 1
-    λE = big(α)^2 // 1
-    eB = ceil(Int, 1.14 * α^2) + 1
-    β(j) = big(v[mod(j, s)+1]) // s
-    sels = [[q[ℓ+1] - q[ℓ0+1] for ℓ in ℓ0:min(ℓ0 + mE, s)-1] for ℓ0 in 0:mE:s-1]
-    eΓ = log2e(λE * θ * maximum(maximum, sels)^2)
-    eP = p + eΓ + eB + Base.top_set_bit(3mE + 1) + 12
-    eslot = 2eP + p + 6 + Base.top_set_bit(3mE + 1)
-    eblocks = ChirpBlock[]
-    for (i, ℓ0) in enumerate(0:mE:s-1)
-        push!(eblocks, chirp_block(ℓ0 - mE, 3mE + 1, sels[i], λE, σ, big(q[ℓ0+1]) // 1,
-                                   j -> λE * β(j)^2, eP, eΓ, eB, eslot))
-    end
-    AxisMaps{L}(s, t, p, α, K, Dp, q, v, sblocks, sP, sΓ, sslot, eblocks, eP, eΓ, eB, eslot)
+    AxisMaps{L}(s, t, p, α, inverse_scale(p), Dp, q, v, sblocks, sP, sΓ, sslot, pc)
 end
 
 # Expansion Ã = S̃': the s values at `src` to t values at `dst`.  A block's
@@ -204,50 +180,19 @@ function expand_line!(dst::AbstractVector{GC{L}}, src::AbstractVector{GC{L}}, ax
     return dst
 end
 
-# Ẽ z for z ∈ D_p^s, truncated to the grid: (N z)_ℓ by chirped blocks, whose
-# j = ℓ term is exactly z_ℓ, minus z_ℓ.
-function neumann_step!(out::Vector{GC{L}}, z::Vector{GC{L}}, ax::AxisMaps{L}) where {L}
-    s, p = ax.s, ax.p
-    bias = big(1) << (ax.eP + p + 2)
-    sh = 3ax.eP - ax.eΓ - ax.eB
-    ℓ = 0
-    for bl in ax.eblocks
-        ins = [z[mod(bl.j0 + a, s)+1] for a in 0:bl.LA-1]
-        cre = block_correlation(bl, [BigInt(w.re) for w in ins], bias, ax.eslot)
-        cim = block_correlation(bl, [BigInt(w.im) for w in ins], bias, ax.eslot)
-        for i in eachindex(bl.sel)
-            zl = z[ℓ+1]
-            re = div(bl.phi[i] * cre[i] - (BigInt(zl.re) << sh), big(1) << sh)
-            im = div(bl.phi[i] * cim[i] - (BigInt(zl.im) << sh), big(1) << sh)
-            out[ℓ+1] = GC{L}(FW{L}(re), FW{L}(im))
-            ℓ += 1
-        end
-    end
-    return out
-end
-
-# Compression B̃_0 = D̃' J̃' C: the t values at `src` to s values at `dst`.
-function compress_line!(dst::AbstractVector{GC{L}}, src::AbstractVector{GC{L}}, ax::AxisMaps{L},
-                        bufs::NTuple{3,Vector{GC{L}}}) where {L}
-    s, p = ax.s, ax.p
-    cur, nxt, acc = bufs
-    # C then the first Neumann term u/2
-    @inbounds for j in 0:s-1
-        cur[j+1] = trunc_shr(src[ax.q[j+1]+1], 1)
-        acc[j+1] = cur[j+1]
-    end
-    sign = -1
-    for _ in 2:ax.K
-        neumann_step!(nxt, cur, ax)
-        @inbounds for j in 1:s
-            acc[j] = sign == 1 ? acc[j] + nxt[j] : acc[j] - nxt[j]
-        end
-        cur, nxt = nxt, cur
-        sign = -sign
-    end
+# Compression B̃_0 = D 2^(-2u) Q_p(H⁻¹ C 2^(-j)): the t values at `src` to s
+# values at `dst`.  The phase-cell solve runs on the P grid, its result is
+# truncated once to the p grid with the scale 2^-j, then scaled by D 2^(-2u).
+function compress_line!(dst::AbstractVector{GC{L}}, src::AbstractVector{GC{L}}, ax::AxisMaps{L}) where {L}
+    s, p, P = ax.s, ax.p, ax.pc.P
+    sh = P - p
+    xre = phase_solve(ax.pc, [BigInt(src[ax.q[j+1]+1].re) << sh for j in 0:s-1])
+    xim = phase_solve(ax.pc, [BigInt(src[ax.q[j+1]+1].im) << sh for j in 0:s-1])
+    den = big(1) << (sh + ax.jn)
     L2 = GC{2L + 1}
     @inbounds for j in 0:s-1
-        dst[j+1] = mul_trunc(acc[j+1], ax.Dp[j+1], p, L2)
+        acc = GC{L}(FW{L}(div(xre[j+1], den)), FW{L}(div(xim[j+1], den)))
+        dst[j+1] = mul_trunc(acc, ax.Dp[j+1], p, L2)
     end
     return dst
 end
@@ -319,8 +264,7 @@ function compress_box!(A::Vector{GC{L}}, box::Box, axes::Vector{AxisMaps{L}}) wh
     limits = copy(box.t)
     for i in eachindex(box.t)
         s = box.s[i]
-        bufs = (Vector{GC{L}}(undef, s), Vector{GC{L}}(undef, s), Vector{GC{L}}(undef, s))
-        along_axis!(box, A, i, limits, box.t[i], s, (o, l) -> compress_line!(o, l, axes[i], bufs))
+        along_axis!(box, A, i, limits, box.t[i], s, (o, l) -> compress_line!(o, l, axes[i]))
         limits[i] = s
     end
     return A

@@ -401,10 +401,12 @@ end
     ε, σ, λ, λp, κ = LOGRAM_EPS, LOGRAM_SIGMA, LOGRAM_LAMBDA, LOGRAM_LAMBDA_P, LOGRAM_KAPPA
     β = STOP_BETA
     # side conditions
-    @test ε == 9 // 20
+    r = BN.LOGRAM_R
+    @test ε == 99 // 100 && r == 1 // 200
     @test ε * GUARD_C1 < 1                 # guard: Δ = o(p)
-    @test 1 - 2ε > 0                       # prime intervals and α²θ ≥ 1 (b ≳ 32d²)
-    @test 0 < β < 1
+    @test ε + r < 1                        # γ = o(b) and u d ≤ p
+    @test ε > (1 - r) / 2                  # cells longer than 4w
+    @test 0 < r && 0 < β < 1
     # The complex time exponent with whole-residual children:
     # Ξ(σ) = Σ w_i (m/r_i)^(1-σ) ≤ Σ w_i / (1 - (1-σ) ℓ_i) < 1 with rational
     # ℓ_i ≥ log(m/r_i), from e^x ≤ 1/(1-x).  The layer's paired-cube network
@@ -448,13 +450,14 @@ end
     # layer exponents: node overhead O(1) words, so σ < λ < λ' and the leaves
     @test σ < λ < λp < 1
     @test σ + β * (1 - σ) < λp
-    # margins of the four remaining rows (the Gaussian maps by chirped
-    # correlation at 1 - 2ε), all above κ; the butterflies bind
-    g = (ε * (1 - λp), 1 - 2ε, 1 - ε, ε)
+    # margins of the remaining rows (Gaussian expansion, chirps and the
+    # phase-cell compression at 1 - ε and r, packed products at ε), all
+    # above κ; the butterflies bind
+    g = (ε * (1 - λp), 1 - ε, r, ε)
     @test all(>(κ), g)
-    @test minimum(g) == g[1] == 31473 // 10^8
-    @test g[1] - κ == 3 // 10^8
-    @test 1 // 2^12 < κ < 1 // 2^11
+    @test minimum(g) == g[1] == 692406 // 10^9
+    @test g[1] - κ == 6 // 10^9
+    @test 1 // 2^11 < κ < 1 // 2^10
 end
 
 # --- synthetic transforms ----------------------------------------------------------------------
@@ -550,7 +553,7 @@ end
 @testset "Gaussian maps by chirped correlation" begin
     rng = MersenneTwister(55)
     p = 160; L = 3
-    for (s, t, α) in [(29, 32, 4), (13, 16, 2), (61, 64, 3)]
+    for (s, t, α) in [(53, 64, 4), (113, 128, 4), (61, 64, 5)]
         ax = AxisMaps{L}(s, t, p, α)
         σ = big(t) // s
         u = [GC{L}(FW{L}(rand(rng, -(big(2)^(p-2)):big(2)^(p-2))), FW{L}(rand(rng, -(big(2)^(p-2)):big(2)^(p-2)))) for _ in 1:s]
@@ -566,28 +569,94 @@ end
                 abs(toC(out[k+1]) - ref)
             end
             @test err * big(2)^p < 4
-            # E u = Σ_{h ≠ 0} e^{-πα² ((σh + β_ℓ)² - β_{ℓ+h}²)} u_{ℓ+h}, β_j = v_j/s
+            # compression: D 2^(-2α²) N⁻¹ 2^(-j) C, N_{ℓ,j} = Σ e^{-πα²((σ(j-ℓ) + β_ℓ)² - β_j²)}
             β(j) = BigFloat(ax.v[mod(j, s)+1]) / s
-            out = similar(u); BN.neumann_step!(out, u, ax)
-            err = maximum(0:s-1) do ℓ
-                ref = sum(exp(-π_ * α^2 * ((BigFloat(σ) * h + β(ℓ))^2 - β(ℓ + h)^2)) * uc[mod(ℓ + h, s)+1]
-                          for h in -40:40 if h != 0)
-                abs(toC(out[ℓ+1]) - ref)
+            N = [sum(exp(-π_ * α^2 * ((BigFloat(σ) * (j - ℓ + k * s) + β(ℓ))^2 - β(j)^2))
+                     for k in -2:2 if abs(j - ℓ + k * s) <= 40; init=zero(BigFloat)) for ℓ in 0:s-1, j in 0:s-1]
+            ut = [GC{L}(FW{L}(rand(rng, -(big(2)^(p-2)):big(2)^(p-2))), FW{L}(rand(rng, -(big(2)^(p-2)):big(2)^(p-2)))) for _ in 1:t]
+            out = similar(ut, s); BN.compress_line!(out, ut, ax)
+            y = N \ [toC(ut[ax.q[j+1]+1]) for j in 0:s-1]
+            err = maximum(0:s-1) do j
+                ref = exp(π_ * α^2 * β(j)^2) / big(2)^(2α^2) * y[j+1] / big(2)^ax.jn
+                abs(toC(out[j+1]) - ref)
             end
-            @test err * big(2)^p < 6
+            @test err * big(2)^p < 4
         end
     end
-    # Neumann terms: ⌈p/(α²θ)⌉, or the faster count under α ≥ 2, α^-2 ≤ θ ≤ 1/4
-    @test BN.neumann_terms(4, big(3) // 29, 160) == min(cld(160 * 29, 48), ceil(Int, 161 / 64 + 29 / 3))
-    @test BN.neumann_terms(1, big(1) // 3, 160) == 480                 # α < 2: the plain count
-    @test BN.neumann_terms(10, big(1) // 3, 160) == 5                   # θ > 1/4: the plain count
+end
+
+@testset "phase-cell Gaussian inverse" begin
+    rng = MersenneTwister(77)
+    # packed lower convolutions against the schoolbook sum
+    for (m, bits) in ((1, 5), (7, 70), (20, 200))
+        a = [rand(rng, -(big(2)^bits):big(2)^bits) for _ in 1:m]
+        k = [rand(rng, -(big(2)^bits):big(2)^bits) for _ in 1:m]
+        @test BN.lower_conv(a, k) == [sum(k[i-j+1] * a[j] for j in 1:i) for i in 1:m]
+    end
+    for (s, t, p, u, hasint) in ((61, 64, 101, 64, true), (29, 32, 101, 16, false))
+        pc = BN.PhaseCells(s, t, p, u)
+        P, w = pc.P, pc.w
+        η = big(1) // big(2)^P
+        @test any(!isempty, pc.interiors) == hasint
+        # phase cells: maximal runs of constant q_j - j
+        q = [fld(2t * j + s, 2s) for j in 0:s-1]
+        @test all(allequal(q[j+1] - j for j in c) for c in pc.cells)
+        @test all(q[first(c)+1] - first(c) != q[first(c)] - (first(c) - 1) for c in pc.cells[2:end])
+        # H rebuilt from the tables: unit diagonal, within-cell similarity, gap ≥ 1/(8p)
+        cellof = zeros(Int, s)
+        for (ci, c) in enumerate(pc.cells), j in c
+            cellof[j+1] = ci
+        end
+        H = zeros(Rational{BigInt}, s, s)
+        for j in 0:s-1
+            H[j+1, j+1] = 1
+            for δ in -w:w
+                δ == 0 && continue
+                l = mod(j + δ, s)
+                H[j+1, l+1] = 0 <= j + δ < s && cellof[j+1] == cellof[l+1] ?
+                    pc.ahat[j+1] * pc.Ghat[abs(δ)+1] // (pc.ahat[l+1] << P) : pc.cross[(j, δ)] // (big(1) << P)
+            end
+        end
+        @test all(1 - sum(abs(H[j, l]) for l in 1:s if l != j) >= 1 // (8p) for j in 1:s)
+        # Gohberg–Semencul: (L(x)L(x)ᵀ - L(z)L(z)ᵀ)/x_0 = G⁻¹ exactly
+        for m in keys(pc.gs)
+            G = [abs(i - k) <= w ? pc.Ghat[abs(i-k)+1] // (big(1) << P) : big(0) // 1 for i in 1:m, k in 1:m]
+            Gi = inv(G)
+            x = Gi[:, 1]; z = [i == 1 ? x[1] * 0 : x[m-i+2] for i in 1:m]
+            Lt(v) = [i >= k ? v[i-k+1] : zero(v[1]) for i in 1:m, k in 1:m]
+            @test (Lt(x) * Lt(x)' - Lt(z) * Lt(z)') / x[1] == Gi
+        end
+        setprecision(BigFloat, P + 128) do
+            π_ = BigFloat(pi)
+            σ = BigFloat(t) / s
+            β(j) = BigFloat(t * j - s * q[mod(j, s)+1] - s * t * fld(j, s)) / s
+            N = [sum(exp(-π_ * u * ((σ * (l - j + k * s) + β(j))^2 - β(l)^2)) for k in -2:2 if abs(l - j + k * s) <= 40)
+                 for j in 0:s-1, l in 0:s-1]
+            R = big(2)^BN.phase_rbits(s, t, u)
+            Δ = maximum(sum(abs(N[j, l] - H[j, l]) for l in 1:s) for j in 1:s)
+            @test Δ < 128p * R^2 * η + exp2(BigFloat(-46p))
+            # ‖x̂ - H⁻¹b‖ ≤ ‖H⁻¹‖ ‖H x̂ - b‖ with ‖H⁻¹‖ ≤ 8p (the gap), the residual exact;
+            # ‖H⁻¹ - N⁻¹‖ ≤ ‖H⁻¹‖ Δ ‖N⁻¹‖ ≤ 2(8p)²Δ
+            bound_H = 1024 * big(p)^2 * 512p * R * η + 512 * big(p)^2 * big(2)^60 * big(p)^20 * η + 2048 * big(p)^4 * η
+            for _ in 1:3
+                b = [rand(rng, -(big(1) << P):(big(1) << P)) for _ in 1:s]
+                x = BN.phase_solve(pc, b)
+                res = maximum(abs, H * (x .// (big(1) << P)) - b .// (big(1) << P))
+                @test 8p * res < bound_H
+                @test 8p * res + 2 * (8p)^2 * Δ < exp2(BigFloat(-p - 10))
+            end
+        end
+    end
+    @test_throws ArgumentError BN.PhaseCells(29, 32, 100, 16)     # p > 100
+    @test_throws ArgumentError BN.PhaseCells(29, 32, 101, 8)      # u ≥ ⌈log2(8p)⌉
+    @test_throws ArgumentError BN.PhaseCells(23, 32, 400, 12)     # s > 2w + 1
 end
 
 @testset "Gaussian resampling with retained permutations" begin
     rng = MersenneTwister(5)
-    for (t, s) in [([32], [29]), ([8, 16], [7, 13])]
+    for (t, s) in [([64], [53]), ([64, 64], [53, 47])]
         d = length(t); b = 12; p = 160; L = 3
-        α = ceil(Int, (12 * d^2 * b)^0.25); γ = 2d * α^2
+        α = 4; γ = BN.resampling_gamma(d, α, p)
         setprecision(BigFloat, p + 40) do
             ctx = paper_layer_ctx(d, p)
             pl = SynthPlan(t[end], [trailing_zeros(x) for x in t[1:end-1]], p, ctx)
@@ -617,8 +686,8 @@ end
 
 @testset "multiplication below n log n" begin
     rng = MersenneTwister(2)
-    # d = ⌊b^(9/20)⌋: several axes from b = 5 on
-    @test Params(2^40).d == 5
+    # d = ⌊b^(99/100)⌋, clamped to axes of length ≥ 64
+    @test Params(2^40).d == 6
     @test Params(2^40).α > 0
     @test Params(1000).p >= 6 * Params(1000).b
     for n in [1, 2, 3, 5, 8, 13, 31, 64, 100, 257, 1000], d in (nothing, 2, 3)
@@ -663,23 +732,23 @@ end
     @test belownlogn_b(2^20 + 1) == 27
     @test belownlogn_b(big(2)^1000) == 1006
     @test belownlogn_b(big(2)^1000 + 1) == 1007
-    # d = ⌊b^(9/20)⌋ by exact binary search on d^20 ≤ b^9
-    @test LOGRAM_EPS == 9 // 20
-    @test all(paper_dimension(b) == 1 for b in 1:4)
-    @test paper_dimension(5) == 2                   # 5^9 ≥ 2^20 > 4^9
-    @test paper_dimension(big(2)^2000) == big(2)^900
-    @test paper_dimension(big(2)^2000 - 1) == big(2)^900 - 1
+    # d = ⌊b^(99/100)⌋, the exact 100th root of b^99
+    @test LOGRAM_EPS == 99 // 100
+    @test all(paper_dimension(b) == 1 for b in 1:2)
+    @test paper_dimension(3) == 2                   # 3^99 ≥ 2^100
+    @test paper_dimension(big(2)^2000) == big(2)^1980
+    @test paper_dimension(big(2)^2000 - 1) == big(2)^1980 - 1
     for _ in 1:200
         b = rand(rng, 1:10^9)
         d = paper_dimension(b)
-        @test big(d)^20 <= big(b)^9 < big(d + 1)^20
+        @test big(d)^100 <= big(b)^99 < big(d + 1)^100
     end
     for _ in 1:20
         b = rand(rng, big(2)^500:big(2)^2000)
         d = paper_dimension(b)
-        @test d^20 <= b^9 < (d + 1)^20
+        @test d^100 <= b^99 < (d + 1)^100
     end
-    @test Params(2^20).d == 3
+    @test Params(2^20).d == 3                       # clamped to axes of length ≥ 64
     @test Params(2^20; d=3).d == 3
     # exact d^num ≥ k^den with the floor-log fast paths and the band
     for d in 1:120, num in 1:4, k in 1:6, den in 1:14
@@ -687,28 +756,36 @@ end
     end
     @test pow_ge(big(6)^(10^6) , 9, 6, 9 * 10^6)          # band: exact powers decide
     @test !pow_ge(big(6)^(10^6) - 1, 9, 6, 9 * 10^6)
-    # d at the cutoff scale, against brute-force roots
-    for b in (big(2)^381813 + 12345, big(3)^240895)
-        d = paper_dimension(b)
-        @test d^20 <= b^9 < (d + 1)^20
-    end
-    # the size hypotheses: the guard C_0 d ≤ p = 6b binds.  On the plateau
-    # of d, starting at b_s(d) = min{b : b^9 ≥ d^20}, 6b - C_0 d increases,
-    # so the cutoff is max(b_s(d*), ⌈C_0 d*/6⌉) for the least d* whose
-    # plateau reaches ⌈C_0 d/6⌉; d* is within a few units of (C_0/6)^(9/11).
-    iroot(N, k) = (x = big(1) << cld(ndigits(N, base=2), k);
-                   while true; y = ((k - 1) * x + N ÷ x^(k - 1)) ÷ k; y >= x && return x; x = y; end)
-    bstart(d) = (r = iroot(d^20, 9); r^9 == d^20 ? r : r + 1)
-    reach(d) = bstart(d + 1) - 1 >= cld(GUARD_C0 * d, 6)
-    dstar = iroot((GUARD_C0 ÷ 6)^9, 11) - 8
-    @test !reach(dstar)
-    while !reach(dstar); dstar += 1; end
-    B = max(bstart(dstar), cld(GUARD_C0 * dstar, 6))
-    @test paper_dimension(B) == dstar && ndigits(B, base=2) == 381814
-    @test !size_hypotheses_ok(B - 1) && size_hypotheses_ok(B)
-    @test all(size_hypotheses_ok, (B + 1, 2B, big(2)^381860, big(2)^500000))
-    @test !any(size_hypotheses_ok, (2^17, 2^30, big(2)^50, big(2)^1000, big(2)^381760))
-    # no representable operand reaches the cutoff (b ≥ 2^381813)
+    # The size hypotheses above the threshold L = ⌊log2 b⌋ ≥ LOGRAM_CUTOFF_LOG2
+    # (assembly.jl): each reduced inequality is checked at L and only gains
+    # room as L grows.  x = log2 b ≥ L, ε = 99/100, d ≤ b^ε, u = α² ≤ b^(1/200).
+    L = BN.LOGRAM_CUTOFF_LOG2
+    ε = LOGRAM_EPS
+    # the guard: C_0 b^ε ≤ b once (1 - ε) x ≥ log2 C_0
+    @test GUARD_C1 == 1 && GUARD_C0 == big(2)^210000 && (1 - ε) * L >= 210000
+    # the error chain: γ ≤ b^ε(2b^(1/200) + x + 10) ≤ b/2, i.e.
+    # 2b^(ε+1/200) ≤ b/4 and b^ε(x + 10) ≤ b/4
+    @test (1 - ε - 1 // 200) * L >= 3
+    @test (1 - ε) * L >= Base.top_set_bit(L + 10) + 2
+    # the phase-cell inverse: u ≥ b^(1/200)/4 ≥ ⌈log2(48b)⌉ ≥ ⌈log2(8p)⌉; cells
+    # ≥ d ≥ b^ε/2 exceed 4w ≤ 84 b^((1 - 1/200)/2); axes s > 2^(ℓ-2) with
+    # ℓ ≥ b^(1-ε)/2 exceed 2w + 1 ≤ 43 b^(1/2)
+    @test L ÷ 200 - 2 >= Base.top_set_bit(L + 7)
+    @test (ε - (1 - 1 // 200) / 2) * L >= 8
+    @test big(2)^(L ÷ 100 - 1) - 2 >= L ÷ 2 + 6
+    # the prime intervals, with X = log x ≥ 2^(XL), XL = L/100 - 2 (x ≥ 2^(ℓ-1)):
+    # each term of 2E(x) + √x log x log2 x + (d + 1) log x is below x/(16d),
+    # given 0.8274 log2 e > 119/100 and 2·9.39 < 2^5
+    @test setprecision(() -> 0.8274 * log2(BigFloat(ℯ)), BigFloat, 128) > 119 // 100
+    XL = L ÷ 100 - 2
+    @test 5 + 2XL + L + 4 <= 119 * big(2)^(XL ÷ 2) ÷ 100     # E(x)/x ≤ 2^-(x+4)
+    @test 2XL + 1 + L + 4 <= big(2)^(XL - 1)                  # √x log x log2 x / x
+    @test 2L + 5 + XL <= big(2)^XL                           # (d + 1) log x / x
+    # the role-split rows: ℓ ≥ bits(W) ⌈x/6⌉ (66 > 2^6)
+    @test big(2)^(L ÷ 100 - 1) >= ndigits(PAPER_NETWORK.W, base=2) * cld(L, 6)
+    @test size_hypotheses_ok(big(2)^L) && !size_hypotheses_ok(big(2)^L - 1)
+    @test !any(size_hypotheses_ok, (1, 2^30, typemax(Int), big(2)^381814))
+    # no representable operand reaches the cutoff
     for m in (1, 2, 3, 64, 2^20, 2^40, 2^57, typemax(Int) >> 1, typemax(Int), big(2)^100000)
         @test !above_belownlogn_cutoff(m)
     end

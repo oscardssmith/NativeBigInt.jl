@@ -12,6 +12,7 @@ include("motifs.jl")
 include("sidecircuit.jl")
 include("layers.jl")
 include("synthetic.jl")
+include("phasecell.jl")
 include("resampling.jl")
 include("assembly.jl")
 
