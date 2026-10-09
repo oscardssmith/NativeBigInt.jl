@@ -83,40 +83,36 @@ end
 # windows cost √p α = p^(3/4+ε/2) and capped ε < 1/6).
 # with λ' above the layer exponents: the node overhead is O(1) words per
 # coefficient, so the layer costs O(d^λ') for any λ' > max(σ, σ + β(1-σ)),
-# where σ is the time exponent of the h = 28 compressed complex recursion
-# with whole-residual children (sidecircuit.jl, layers.jl): the joins of
-# shared banks (rank m - 2h = 21896) and the stage-2 exits (m - h^2 = 21168)
-# each make one child of width a f, so with S = s - Σ B_a a singleton ranks,
-#   Ξ(σ) = S/(W m^σ) + Σ_a (B_a/W) (a/m)^σ < 1   at σ = 1 - 728/10^9
-# (certified in the tests; batched-23 certified 1 - 7/10^7 for the same
-# network).  The total is O(n / (log n)^κ) for κ below every margin; the
-# strict gap absorbs the fixed powers of log p.  Side conditions: ε C_1 < 1
-# (guard, so Δ = o(p)) and 1 - 2ε > 0 (the prime intervals and
-# α²θ ≥ 1, i.e. b ≳ 32 d²).  ε trades κ against the cutoff: the binding
-# hypothesis b^(1-2ε) ≳ 32 puts it near log2 b = 50 at ε = 9/20.
+# where σ is the time exponent of the paired-cube complex recursion with
+# every residual one child (sidecircuit.jl, PairedCubeCounts): per vertex
+# W_0 = 29937 roles and children n_r of width r ≤ 60 < m = 72, so
+#   Ξ(σ) = Σ_r (n_r/W_0) (r/m)^σ < 1   at σ = 1 - 4853/10^7
+# (certified in the tests; the construction's own certificate has
+# 1 - 4856569/10^10).  The total is O(n / (log n)^κ) for κ below every
+# margin; the strict gap absorbs the fixed powers of log p.  Side
+# conditions: ε C_1 < 1 (guard, so Δ = o(p)) and 1 - 2ε > 0 (the prime
+# intervals and α²θ ≥ 1, i.e. b ≳ 32 d²).  The cutoff is placed by the
+# guard C_0 d ≤ p, near log2 b = 84762.
 const LOGRAM_EPS = 9 // 20
-const LOGRAM_SIGMA = 1 - 728 // 10^9
-const LOGRAM_LAMBDA = 1 - 727 // 10^9
-const LOGRAM_LAMBDA_P = 1 - 726 // 10^9
-const LOGRAM_KAPPA = 326 // 10^9
+const LOGRAM_SIGMA = 1 - 4853 // 10^7
+const LOGRAM_LAMBDA = 1 - 4850 // 10^7
+const LOGRAM_LAMBDA_P = 1 - 4848 // 10^7
+const LOGRAM_KAPPA = 2181 // 10^7
 
-# d = ⌊b^ε⌋ with ε = 9/20, found as the paper prescribes: binary search with
-# exact comparisons d^20 ≤ b^9.  Works for any Integer b ≥ 1 and returns its type.
+# d = ⌊b^ε⌋ with ε = 9/20: the integer 20th root of b^9 by Newton's method
+# from above (exact; the paper's binary search is too slow at the cutoff).
+# Works for any Integer b ≥ 1 and returns its type.
 function paper_dimension(b::Integer)
     b >= 1 || throw(ArgumentError("b must be positive"))
     num, den = numerator(LOGRAM_EPS), denominator(LOGRAM_EPS)
     bb = big(b)^num
-    lo = one(b)
-    hi = one(b) << (cld(Base.top_set_bit(b) * num, den) + 1)   # lo^den ≤ b^num < hi^den
-    while hi - lo > 1
-        mid = (lo + hi) >> 1
-        if big(mid)^den <= bb
-            lo = mid
-        else
-            hi = mid
-        end
+    x = big(1) << cld(Base.top_set_bit(bb), den)               # x^den > bb
+    while true
+        y = ((den - 1) * x + bb ÷ x^(den - 1)) ÷ den
+        y >= x && break
+        x = y
     end
-    return lo
+    return oftype(b, x)
 end
 
 # Exact test d^num ≥ k^den for integers d ≥ 1, k ≥ 1, num, den ≥ 1: the

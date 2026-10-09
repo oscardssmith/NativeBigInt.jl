@@ -86,9 +86,9 @@ end
     @test motif_exponent(cc) < 1 - Float64(a)
     # the side-wire motif's best log-RAM size: h = 25 complex (constants as
     # printed in Colkitt's batched-23 patch, "an independently sized complex
-    # network"); the layer itself uses the compressed network at h = 28
+    # network"); the layer itself uses the paired-cube network
     cc = motif_counts(25, :complex)
-    @test PAPER_NETWORK isa BN.CompressedCounts && PAPER_NETWORK.h == 28
+    @test PAPER_NETWORK isa BN.PairedCubeCounts && PAPER_NETWORK.m == 72
     @test cc.m == 15625 && cc.v == 2300 && cc.N == 12167000000
     @test cc.W == 58645352620000 && cc.L == 10315500000
     @test cc.s == 916333630984500000
@@ -174,6 +174,19 @@ end
     @test cc.W == 2085111546336 && cc.L == 26143580736 && cc.s == 45772350635112192
     @test BN.motif_deficit(cc) == 5 // 12693352
     @test BN.bulk_ranks(cc) == Dict(big(21896) => big(1007397164592), big(21168) => big(1007397164592))
+end
+
+@testset "paired-cube network (closed form)" begin
+    pc = PAPER_NETWORK
+    # per vertex: W_0 = 2v + R, rank mass m W_0 - 2v + 3ℓ with ℓ = h(h - 2), h = 24
+    @test (pc.m, pc.v, pc.R, pc.W0) == (72, 1760, 26417, 29937)
+    @test pc.v == 8 * binomial(12, 3)
+    @test BN.rank_mass(pc) == 2153528 && BN.deficit(pc) == 1936 == 2pc.v - 3 * 24 * 22
+    @test maximum(keys(pc.children)) == 60 < pc.m
+    @test pc.children[60] == 4840                     # gauge corrections, 3·20 wide
+    # |O(72, 2)| = 2^(2n-1) |Sp(2n-2, 2)|; the certificate's W has 2571 bits
+    @test pc.W == pc.G * pc.W0 && ndigits(pc.W, base=2) == 2571
+    @test pc.G % big(2)^(71 + 35^2) == 0 && isodd(pc.G >> (71 + 35^2))
 end
 
 @testset "finite networks: labels and residuals" begin
@@ -372,14 +385,17 @@ end
     @test BN.bulk_path_moment_ok(15602, 15775, c25.m, M) && !BN.bulk_path_moment_ok(15603, 15775, c25.m, M)
     lo2, hi2 = bulk_range(first(path_bounds(net)), 2)
     @test lo2 > hi2                                         # nothing batched at m = 2
-    # the guard constants: C_1 = ρ = 6/5, C_0 = ⌈(E + 8m)/((1 - θ̄) M)⌉ + 10
-    @test GUARD_RHO == GUARD_C1 == 6 // 5 && GUARD_THETA == 9999 // 10000
+    # the path-wise guard: C_1 = ρ = 6/5, C_0 = ⌈(E + 8m)/((1 - θ̄) M)⌉ + 10
+    @test GUARD_RHO == 6 // 5 && GUARD_THETA == 9999 // 10000
     @test 15775 // M <= GUARD_THETA
     @test guard_c0(c25) == 22587
-    # the layer's network: the compressed h = 28 network
-    @test path_bounds(PAPER_NETWORK) == (22120, 110018)
-    @test bulk_range(22120, PAPER_NETWORK.m) == (11061, 21928)
-    @test GUARD_C0 == guard_c0(PAPER_NETWORK) == 17632
+    c28 = BN.CompressedCounts(28, 93838, 23, 12)
+    @test path_bounds(c28) == (22120, 110018)
+    @test bulk_range(22120, c28.m) == (11061, 21928)
+    @test guard_c0(c28) == 17632
+    # the layer's network (paired cubes) uses its semantic guard: C_1 = 1 and
+    # the certificate's C_0, of 46622 bits
+    @test GUARD_C1 == 1 && GUARD_C0 == big(2)^46622
 end
 
 @testset "log-RAM exponent certificate" begin
@@ -392,12 +408,25 @@ end
     @test 0 < β < 1
     # The complex time exponent with whole-residual children:
     # Ξ(σ) = Σ w_i (m/r_i)^(1-σ) ≤ Σ w_i / (1 - (1-σ) ℓ_i) < 1 with rational
-    # ℓ_i ≥ log(m/r_i), from e^x ≤ 1/(1-x).  The layer's h = 28 compressed
-    # network at σ = 1 - 728/10^9 (bulk: the bank joins and stage-2 exits),
-    # and for the record the side-wire h = 25 network at 1 - 135/10^10.
-    @test 1 - σ == 728 // 10^9
+    # ℓ_i ≥ log(m/r_i), from e^x ≤ 1/(1-x).  The layer's paired-cube network
+    # at σ = 1 - 4853/10^7 (every residual one child), and for the record the
+    # compressed h = 28 network at 1 - 728/10^9 (bulk: the bank joins and
+    # stage-2 exits) and the side-wire h = 25 network at 1 - 135/10^10.
+    @test 1 - σ == 4853 // 10^7
+    pc = PAPER_NETWORK
+    setprecision(BigFloat, 512) do
+        upr(x) = rationalize(BigInt, x; tol=big(2)^-420) + big(1) // big(2)^400
+        bound = big(0) // 1
+        for (r, k) in pc.children
+            ℓ = upr(log(BigFloat(pc.m) / r)); @test ℓ > log(BigFloat(pc.m) / r)
+            bound += k * r // (pc.W0 * pc.m) / (1 - (1 - σ) * ℓ)
+        end
+        @test bound < 1
+        @test 1 - bound > 10^-10
+    end
     c25 = motif_counts(25, :complex)
-    for (c, ranks, a, classes, gap) in ((PAPER_NETWORK, BN.bulk_ranks(PAPER_NETWORK), 1 - σ, [21168, 21896], 10^-10),
+    c28 = BN.CompressedCounts(28, 93838, 23, 12)
+    for (c, ranks, a, classes, gap) in ((c28, BN.bulk_ranks(c28), 728 // 10^9, [21168, 21896], 10^-10),
                                         (c25, aux_central_ranks(c25), 135 // 10^10, [14977, 15000, 15600], 10^-11))
         lo, hi = bulk_range(first(path_bounds(c)), c.m)
         bulk = [(r, k) for (r, k) in ranks if lo <= r <= hi]
@@ -424,9 +453,9 @@ end
     # correlation at 1 - 2ε), all above κ; the butterflies bind
     g = (ε * (1 - λp), 1 - 2ε, 1 - ε, ε)
     @test all(>(κ), g)
-    @test minimum(g) == g[1] == 3267 // 10^10
-    @test g[1] - κ == 7 // 10^10
-    @test κ > 1 // 2^22
+    @test minimum(g) == g[1] == 21816 // 10^8
+    @test g[1] - κ == 6 // 10^8
+    @test 1 // 2^13 < κ < 1 // 2^12
 end
 
 # --- synthetic transforms ----------------------------------------------------------------------
@@ -659,15 +688,28 @@ end
     end
     @test pow_ge(big(6)^(10^6) , 9, 6, 9 * 10^6)          # band: exact powers decide
     @test !pow_ge(big(6)^(10^6) - 1, 9, 6, 9 * 10^6)
-    # the size hypotheses: α = ⌊√(b/(8d))⌋ must reach α² ≥ 4d (so α²θ ≥ 1),
-    # i.e. b ≳ 32d², which on the plateau d = 5941623 first holds at
-    # b = 8dc² (c = ⌈2√d⌉) and from there on for every b
-    B = big(1130114567001984)
-    @test paper_dimension(B) == 5941623 && B == 8 * 5941623 * 4876^2
+    # d at the cutoff scale, against brute-force roots
+    for b in (big(2)^84762 + 12345, big(3)^53480)
+        d = paper_dimension(b)
+        @test d^20 <= b^9 < (d + 1)^20
+    end
+    # the size hypotheses: the guard C_0 d ≤ p = 6b binds.  On the plateau
+    # of d, starting at b_s(d) = min{b : b^9 ≥ d^20}, 6b - C_0 d increases,
+    # so the cutoff is max(b_s(d*), ⌈C_0 d*/6⌉) for the least d* whose
+    # plateau reaches ⌈C_0 d/6⌉; d* is within a few units of (C_0/6)^(9/11).
+    iroot(N, k) = (x = big(1) << cld(ndigits(N, base=2), k);
+                   while true; y = ((k - 1) * x + N ÷ x^(k - 1)) ÷ k; y >= x && return x; x = y; end)
+    bstart(d) = (r = iroot(d^20, 9); r^9 == d^20 ? r : r + 1)
+    reach(d) = bstart(d + 1) - 1 >= cld(GUARD_C0 * d, 6)
+    dstar = iroot((GUARD_C0 ÷ 6)^9, 11) - 8
+    @test !reach(dstar)
+    while !reach(dstar); dstar += 1; end
+    B = max(bstart(dstar), cld(GUARD_C0 * dstar, 6))
+    @test paper_dimension(B) == dstar && ndigits(B, base=2) == 84763
     @test !size_hypotheses_ok(B - 1) && size_hypotheses_ok(B)
-    @test all(size_hypotheses_ok, (B + 1, 2B, big(2)^52, big(2)^64, big(2)^1000))
-    @test !any(size_hypotheses_ok, (2^17, 2^30, big(2)^40, big(2)^50))
-    # no representable operand reaches the cutoff (b ≥ 2^50)
+    @test all(size_hypotheses_ok, (B + 1, 2B, big(2)^84800, big(2)^100000))
+    @test !any(size_hypotheses_ok, (2^17, 2^30, big(2)^50, big(2)^1000, big(2)^84700))
+    # no representable operand reaches the cutoff (b ≥ 2^84762)
     for m in (1, 2, 3, 64, 2^20, 2^40, 2^57, typemax(Int) >> 1, typemax(Int), big(2)^100000)
         @test !above_belownlogn_cutoff(m)
     end
