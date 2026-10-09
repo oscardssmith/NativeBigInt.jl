@@ -88,7 +88,7 @@ end
     # printed in Colkitt's batched-23 patch, "an independently sized complex
     # network"); the layer itself uses the paired-cube network
     cc = motif_counts(25, :complex)
-    @test PAPER_NETWORK isa BN.PairedCubeCounts && PAPER_NETWORK.m == 72
+    @test PAPER_NETWORK isa BN.PairedCubeCounts && PAPER_NETWORK.m == 66
     @test cc.m == 15625 && cc.v == 2300 && cc.N == 12167000000
     @test cc.W == 58645352620000 && cc.L == 10315500000
     @test cc.s == 916333630984500000
@@ -178,15 +178,15 @@ end
 
 @testset "paired-cube network (closed form)" begin
     pc = PAPER_NETWORK
-    # per vertex: W_0 = 2v + R, rank mass m W_0 - 2v + 3ℓ with ℓ = h(h - 2), h = 24
-    @test (pc.m, pc.v, pc.R, pc.W0) == (72, 1760, 26417, 29937)
-    @test pc.v == 8 * binomial(12, 3)
-    @test BN.rank_mass(pc) == 2153528 && BN.deficit(pc) == 1936 == 2pc.v - 3 * 24 * 22
-    @test maximum(keys(pc.children)) == 60 < pc.m
-    @test pc.children[60] == 4840                     # gauge corrections, 3·20 wide
-    # |O(72, 2)| = 2^(2n-1) |Sp(2n-2, 2)|; the certificate's W has 2571 bits
-    @test pc.W == pc.G * pc.W0 && ndigits(pc.W, base=2) == 2571
-    @test pc.G % big(2)^(71 + 35^2) == 0 && isodd(pc.G >> (71 + 35^2))
+    # per vertex: W_0 = 2v + R, rank mass m W_0 - 2v + 3ℓ with ℓ = h(h - 2), h = 22
+    @test (pc.m, pc.v, pc.R, pc.W0) == (66, 1320, 18473, 21113)
+    @test pc.v == 8 * binomial(11, 3)
+    @test BN.rank_mass(pc) == 1392138 && BN.deficit(pc) == 1320 == 2pc.v - 3 * 22 * 20
+    @test maximum(keys(pc.children)) == 54 < pc.m
+    @test pc.children[54] == 3630                     # gauge corrections, 3·18 wide
+    # |O(66, 2)| = 2^(2n-1) |Sp(2n-2, 2)|; the certificate's W has 2159 bits
+    @test pc.W == pc.G * pc.W0 && ndigits(pc.W, base=2) == 2159
+    @test pc.G % big(2)^(65 + 32^2) == 0 && isodd(pc.G >> (65 + 32^2))
 end
 
 @testset "finite networks: labels and residuals" begin
@@ -394,8 +394,8 @@ end
     @test bulk_range(22120, c28.m) == (11061, 21928)
     @test guard_c0(c28) == 17632
     # the layer's network (paired cubes) uses its semantic guard: C_1 = 1 and
-    # the certificate's C_0, of 46622 bits
-    @test GUARD_C1 == 1 && GUARD_C0 == big(2)^46622
+    # the certificate's C_0, of 39206 bits
+    @test GUARD_C1 == 1 && GUARD_C0 == big(2)^39206
 end
 
 @testset "log-RAM exponent certificate" begin
@@ -409,10 +409,10 @@ end
     # The complex time exponent with whole-residual children:
     # Ξ(σ) = Σ w_i (m/r_i)^(1-σ) ≤ Σ w_i / (1 - (1-σ) ℓ_i) < 1 with rational
     # ℓ_i ≥ log(m/r_i), from e^x ≤ 1/(1-x).  The layer's paired-cube network
-    # at σ = 1 - 4853/10^7 (every residual one child), and for the record the
+    # at σ = 1 - 5110/10^7 (every residual one child), and for the record the
     # compressed h = 28 network at 1 - 728/10^9 (bulk: the bank joins and
     # stage-2 exits) and the side-wire h = 25 network at 1 - 135/10^10.
-    @test 1 - σ == 4853 // 10^7
+    @test 1 - σ == 5110 // 10^7
     pc = PAPER_NETWORK
     setprecision(BigFloat, 512) do
         upr(x) = rationalize(BigInt, x; tol=big(2)^-420) + big(1) // big(2)^400
@@ -453,8 +453,8 @@ end
     # correlation at 1 - 2ε), all above κ; the butterflies bind
     g = (ε * (1 - λp), 1 - 2ε, 1 - ε, ε)
     @test all(>(κ), g)
-    @test minimum(g) == g[1] == 21816 // 10^8
-    @test g[1] - κ == 6 // 10^8
+    @test minimum(g) == g[1] == 22968 // 10^8
+    @test g[1] - κ == 8 // 10^8
     @test 1 // 2^13 < κ < 1 // 2^12
 end
 
@@ -689,7 +689,7 @@ end
     @test pow_ge(big(6)^(10^6) , 9, 6, 9 * 10^6)          # band: exact powers decide
     @test !pow_ge(big(6)^(10^6) - 1, 9, 6, 9 * 10^6)
     # d at the cutoff scale, against brute-force roots
-    for b in (big(2)^84762 + 12345, big(3)^53480)
+    for b in (big(2)^71278 + 12345, big(3)^44970)
         d = paper_dimension(b)
         @test d^20 <= b^9 < (d + 1)^20
     end
@@ -705,11 +705,11 @@ end
     @test !reach(dstar)
     while !reach(dstar); dstar += 1; end
     B = max(bstart(dstar), cld(GUARD_C0 * dstar, 6))
-    @test paper_dimension(B) == dstar && ndigits(B, base=2) == 84763
+    @test paper_dimension(B) == dstar && ndigits(B, base=2) == 71279
     @test !size_hypotheses_ok(B - 1) && size_hypotheses_ok(B)
-    @test all(size_hypotheses_ok, (B + 1, 2B, big(2)^84800, big(2)^100000))
-    @test !any(size_hypotheses_ok, (2^17, 2^30, big(2)^50, big(2)^1000, big(2)^84700))
-    # no representable operand reaches the cutoff (b ≥ 2^84762)
+    @test all(size_hypotheses_ok, (B + 1, 2B, big(2)^71320, big(2)^100000))
+    @test !any(size_hypotheses_ok, (2^17, 2^30, big(2)^50, big(2)^1000, big(2)^71220))
+    # no representable operand reaches the cutoff (b ≥ 2^71278)
     for m in (1, 2, 3, 64, 2^20, 2^40, 2^57, typemax(Int) >> 1, typemax(Int), big(2)^100000)
         @test !above_belownlogn_cutoff(m)
     end

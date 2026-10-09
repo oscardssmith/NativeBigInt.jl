@@ -526,39 +526,42 @@ function path_bounds(c::CompressedCounts)
     return q, 3stage + 4q + 4
 end
 
-# --- the paired-cube network (PR #144) -----------------------------------------
+# --- the paired-cube network (PR #144 at p = 11, PR #152) ------------------------
 #
 # icekylinx's paired-cube motif with shared completed cores (Colkitt repo,
-# certificates/paired-cube-network.json, Apache-2.0): ports pick one
-# coordinate from each of three of the p = 12 coordinate pairs of h = 24
-# (v = 8 C(12,3) = 1760), the identity splits as K + H + B with K an
-# involution on the original sources, and one auxiliary bank of R = 26417
-# roles per vertex is shared by the three stages through orthogonal h-blocks
-# of the m = 3h = 72 address space.  Invocation vertices run over G = O(72, 2),
-# so W = |G| (2v + R).  Only the per-vertex child list enters the moment:
-# local internal and data children of width ≤ 22, 2v final rank-two
-# complements, and 4840 gauge corrections of width 60.  Its scalars lie on a
-# dyadic grid times 3^-K, so the closed form has no runnable instance here.
+# certificates/paired-cube-network.json, Apache-2.0), at eumemic's p = 11
+# instance: ports pick one coordinate from each of three of the p = 11
+# coordinate pairs of h = 22 (v = 8 C(11,3) = 1320), the identity splits as
+# K + H + B with K an involution on the original sources, and one auxiliary
+# bank of R = 18473 roles per vertex is shared by the three stages through
+# orthogonal h-blocks of the m = 3h = 66 address space.  Invocation vertices
+# run over G = O(66, 2), so W = |G| (2v + R).  Only the per-vertex child list
+# enters the moment: local internal and data children of width ≤ 20, 2v final
+# rank-two complements, and 3630 gauge corrections of width 54.  The deficit
+# per data pair is 2 - 9/(p - 2) (copied-center loss h(h - 2) per word), so
+# p = 11 also maximizes the complex saving alone (p = 12: 1 - 4853/10^7,
+# p = 10: ≈ 1 - 4.80·10^-4).  Its scalars lie on a dyadic grid times 3^-K,
+# so the closed form has no runnable instance here.
 struct PairedCubeCounts
     m::Int
     v::Int
     R::Int
     W0::Int                         # roles per vertex, 2v + R
-    G::BigInt                       # |O(72, 2)|
+    G::BigInt                       # |O(66, 2)|
     W::BigInt
     children::Dict{Int,Int}         # width => multiplicity per vertex
 end
 function PairedCubeCounts()
     # |O(2n, 2)| = 2^(2n-1) |Sp(2n-2, 2)|, |Sp(2k, 2)| = 2^(k^2) ∏ (2^(2i) - 1)
-    G = big(2)^71 * big(2)^(35^2) * prod(big(2)^(2i) - 1 for i in 1:35)
-    ch = Dict(1 => 79374, 2 => 81787, 3 => 34704, 4 => 29763, 5 => 22455, 6 => 8535,
-              7 => 7929, 8 => 7881, 9 => 3603, 10 => 5829, 11 => 3261, 12 => 3291,
-              13 => 2028, 14 => 6972, 15 => 2478, 16 => 6789, 17 => 4794, 18 => 1194,
-              19 => 11760, 20 => 11880, 21 => 2640, 22 => 2712, 60 => 4840)
-    v, R = 1760, 26417
-    PairedCubeCounts(72, v, R, 2v + R, G, G * (2v + R), ch)
+    G = big(2)^65 * big(2)^(32^2) * prod(big(2)^(2i) - 1 for i in 1:32)
+    ch = Dict(1 => 59292, 2 => 58071, 3 => 23694, 4 => 20973, 5 => 16770, 6 => 5652,
+              7 => 3801, 8 => 5250, 9 => 2658, 10 => 3171, 11 => 939, 12 => 4536,
+              13 => 2121, 14 => 5178, 15 => 3075, 16 => 837, 17 => 9438, 18 => 8910,
+              19 => 1980, 20 => 2046, 54 => 3630)
+    v, R = 1320, 18473
+    PairedCubeCounts(66, v, R, 2v + R, G, G * (2v + R), ch)
 end
-# per-vertex rank mass and deficit: W0 m - s = 2v - 3ℓ, ℓ = h(h - 2) = 528
+# per-vertex rank mass and deficit: W0 m - s = 2v - 3ℓ, ℓ = h(h - 2) = 440
 rank_mass(c::PairedCubeCounts) = sum(t * n for (t, n) in c.children)
 deficit(c::PairedCubeCounts) = c.W0 * c.m - rank_mass(c)
 
