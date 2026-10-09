@@ -542,9 +542,10 @@ end
 # Its scalars lie on a dyadic grid times 3^-K, so the closed form has no
 # runnable instance here.
 #
-# The child list is PR #168's (open; annealed modules, fused outputs,
-# compensated late-read handoffs and 42 terminal-sink side roots per vertex;
-# certificates/paired-cube-network.json): R = 11254 physical auxiliary roles,
+# The child list is PR #181's (open; PR #168's annealed modules, fused
+# outputs, compensated late-read handoffs and terminal-sink side roots, with
+# a shared-edge local circuit; research/paired-cube-local-168/certificate.json):
+# R = 10688 physical auxiliary roles,
 # every child of width ≤ 20, no gauge corrections.  Its semantic guard C_0
 # has 39200 bits.  (The p = 11 producer word with PR #124's birth-cut reuse alone
 # reaches R = 17483 and 1 - 5137/10^7.)
@@ -560,11 +561,11 @@ end
 function PairedCubeCounts()
     # |O(2n, 2)| = 2^(2n-1) |Sp(2n-2, 2)|, |Sp(2k, 2)| = 2^(k^2) ∏ (2^(2i) - 1)
     G = big(2)^65 * big(2)^(32^2) * prod(big(2)^(2i) - 1 for i in 1:32)
-    ch = Dict(1 => 88317, 2 => 44565, 3 => 30003, 4 => 10086, 5 => 6114, 6 => 5595,
-              7 => 2892, 8 => 3516, 9 => 1368, 10 => 2076, 11 => 1155, 12 => 3486,
-              13 => 840, 14 => 2442, 15 => 2322, 16 => 507, 17 => 396, 18 => 7794,
-              19 => 4851, 20 => 4026)
-    v, R = 1320, 11254
+    ch = Dict(1 => 88155, 2 => 45525, 3 => 29427, 4 => 10830, 5 => 7044, 6 => 4407,
+              7 => 2559, 8 => 3675, 9 => 1323, 10 => 2589, 11 => 987, 12 => 3555,
+              13 => 642, 14 => 2142, 15 => 3255, 16 => 330, 17 => 132, 18 => 7788,
+              19 => 5334, 20 => 1551)
+    v, R = 1320, 10688
     PairedCubeCounts(66, v, R, 2v + R, G, G * (2v + R), ch)
 end
 # per-vertex rank mass and deficit: W0 m - s = 2v - 3ℓ, ℓ = h(h - 2) = 440

@@ -198,7 +198,7 @@ LayerCtx(c::PairedCubeCounts, d::Int, p::Int; leaf::Int=stop_width(d)) =
              Dict{Tuple{Int,Int},Tuple{Vector{F2Vec},Vector{Int}}}())
 isbulk(ctx::LayerCtx, a::Integer) = ctx.bulk_lo <= a <= ctx.bulk_hi
 # The layer's network: the paired-cube network (sidecircuit.jl, m = 66,
-# σ = 1 - 6487/10^7 with every residual one child).  The compressed h = 28
+# σ = 1 - 6615/10^7 with every residual one child).  The compressed h = 28
 # network above (σ = 1 - 728/10^9) and the side-wire motifs remain as
 # runnable or checkable instances.
 const PAPER_NETWORK = PairedCubeCounts()
