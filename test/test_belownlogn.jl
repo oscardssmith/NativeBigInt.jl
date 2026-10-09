@@ -179,9 +179,9 @@ end
 @testset "paired-cube network (closed form)" begin
     pc = PAPER_NETWORK
     # per vertex: W_0 = 2v + R, rank mass m W_0 - 2v + 3ℓ with ℓ = h(h - 2), h = 22
-    @test (pc.m, pc.v, pc.R, pc.W0) == (66, 1320, 10688, 13328)
+    @test (pc.m, pc.v, pc.R, pc.W0) == (66, 1320, 10523, 13163)
     @test pc.v == 8 * binomial(11, 3)
-    @test BN.rank_mass(pc) == 878328 && BN.deficit(pc) == 1320 == 2pc.v - 3 * 22 * 20
+    @test BN.rank_mass(pc) == 867438 && BN.deficit(pc) == 1320 == 2pc.v - 3 * 22 * 20
     @test maximum(keys(pc.children)) == 20 < pc.m     # no gauge corrections
     # |O(66, 2)| = 2^(2n-1) |Sp(2n-2, 2)|; |G| has 2145 bits
     @test pc.W == pc.G * pc.W0 && ndigits(pc.G, base=2) == 2145
@@ -408,10 +408,10 @@ end
     # The complex time exponent with whole-residual children:
     # Ξ(σ) = Σ w_i (m/r_i)^(1-σ) ≤ Σ w_i / (1 - (1-σ) ℓ_i) < 1 with rational
     # ℓ_i ≥ log(m/r_i), from e^x ≤ 1/(1-x).  The layer's paired-cube network
-    # at σ = 1 - 6615/10^7 (every residual one child), and for the record the
+    # at σ = 1 - 6648/10^7 (every residual one child), and for the record the
     # compressed h = 28 network at 1 - 728/10^9 (bulk: the bank joins and
     # stage-2 exits) and the side-wire h = 25 network at 1 - 135/10^10.
-    @test 1 - σ == 6615 // 10^7
+    @test 1 - σ == 6648 // 10^7
     pc = PAPER_NETWORK
     setprecision(BigFloat, 512) do
         upr(x) = rationalize(BigInt, x; tol=big(2)^-420) + big(1) // big(2)^400
@@ -452,8 +452,8 @@ end
     # correlation at 1 - 2ε), all above κ; the butterflies bind
     g = (ε * (1 - λp), 1 - 2ε, 1 - ε, ε)
     @test all(>(κ), g)
-    @test minimum(g) == g[1] == 29736 // 10^8
-    @test g[1] - κ == 6 // 10^8
+    @test minimum(g) == g[1] == 298845 // 10^9
+    @test g[1] - κ == 45 // 10^9
     @test 1 // 2^12 < κ < 1 // 2^11
 end
 
