@@ -1,5 +1,5 @@
-# Fast simultaneous synthetic butterfly layers (paper, Section 5), in the
-# RAM model.
+# Fast simultaneous synthetic butterfly layers (paper, Section 5), in
+# Fürer's log-RAM (unit cost on O(log n)-bit words, random access).
 #
 # A layer applies H_0 = ½ [1 1; 1 -1] on D selected address bits of an array
 # of Gaussian dyadics at once.  Writing C = H S H = aI + bX with a = (1+i)/2,
@@ -10,23 +10,27 @@
 # C_U = H^{⊗m} diag(i^{wt(P_U x)}) H^{⊗m}.  Every edge between nested labels
 # costs one child call C^{⊗f} on the f bits of one slot per vector of an
 # orthonormal basis of its residual, so a node with e selected bits makes s
-# child calls on streams of volume V/W, and s < Wm is the saving.
+# child calls on streams of volume V/W, and s < Wm is the saving.  Edges of
+# large rank instead make one whole-residual child on a f bits (batched-23's
+# bulk children; see "whole-residual children" below), and widths e = m f + r
+# process their r leftover bits individually, so children have mixed widths.
 #
-# What is tape-specific in the paper and what is not:
-#   * the recurrence F(e) ≤ (s/W) F(e/m) + overhead, the gates, the frames and
-#     the guard analysis are pure linear algebra and are implemented as
-#     written;
-#   * the packed selected-bit additions (Lemma 5.x) and the chunk swaps exist
-#     only because address bits on a tape cannot be permuted for free.  Here
-#     a change of binary basis P_M is a gather through a permutation table,
-#     and the role split is a strided copy.
+# The recurrence, the gates, the frames and the guard are linear algebra and
+# are implemented as written.  Everything the paper spends on moving address
+# bits along a tape is dropped:
+#   * a change of binary basis P_M is a gather through a permutation table
+#     and the role split is a strided copy (no packed selected-bit additions,
+#     chunk swaps, compact controls or repair), so a node costs O(1) word
+#     operations per coefficient;
+#   * the rows of the role split come from any unselected address bits (the
+#     polynomial index and the other axes), so there is no reservation of
+#     q_0 = ⌈log_2 W⌉⌈log_m 2d⌉ selected axes as a row prefix and no chunk
+#     width K: all D selected bits go to the network as one group.
 #
-# The network constants decide when the recursion engages: the layer applies
-# individual kernels when D ≤ q_0 = ⌈log_2 W⌉⌈log_m 2d⌉.  With the h = 46
-# complex network of Colkitt's improvement (W ≈ 1.3·10^17, m = 97336) that
-# is q_0 = 57 · ⌈log_m 2d⌉ (71 for the preprint's h = 100 network), so every
-# layer that fits in memory takes the individual-kernel path; the recursive
-# path is exercised by the tests with small networks.
+# The recursion engages once a group holds e ≥ m selected bits.  With the
+# h = 28 compressed network (m = 21952, W ≈ 2.1·10^12) that needs d ≥ m,
+# which no representable input reaches; the recursive path is exercised by
+# the tests with small networks.
 
 # Network constants visible to the layer: either an explicit LinearNetwork
 # (small, runnable) or the closed-form counts of the paper's network.
@@ -35,78 +39,216 @@ struct LayerCtx
     W::BigInt
     m::BigInt
     s::BigInt
-    gate_ops::BigInt          # elementary operations per invocation chain, excluding children
+    q::BigInt                 # child calls on any one dependency path through a node
+    E::BigInt                 # local elementary operations on any one such path
+    bulk_lo::Int              # edges of residual rank in [bulk_lo, bulk_hi] make one
+    bulk_hi::Int              #   whole-residual child (empty when bulk_lo > bulk_hi)
     d::Int                    # the family parameter d of the layer
-    leaf::Int                 # stop the recursion below this many bits (paper: ⌈d^β⌉, β = 1/2)
+    leaf::Int                 # stop the recursion below this many bits (⌈d^β⌉, β = STOP_BETA)
     p::Int                    # grid precision of the arrays this context acts on
     onb_cache::Dict{Tuple{Int,Int},Tuple{Vector{F2Vec},Vector{Int}}}
 end
 
-function LayerCtx(net::LinearNetwork, d::Int, p::Int; leaf::Int=ceil(Int, sqrt(d)))
-    s = residual_rank_sum(net)
-    ops = 2 * gate_terms(net) + 4s + 4net.W + 4
-    LayerCtx(net, big(net.W), big(net.m), big(s), big(ops), d, leaf, p,
+# Stopping exponent β: leaves are groups of e < d^β selected bits.  Without
+# tape overhead per node, a small β only shrinks the leaf exponent
+# σ + β(1-σ) toward σ; the path-wise guard below does not depend on it.
+const STOP_BETA = 1 // 1000
+# smallest e with e ≥ d^β, by the exact comparison e^den ≥ d^num
+function stop_width(d::Integer)
+    e = 1
+    while big(e)^denominator(STOP_BETA) < big(d)^numerator(STOP_BETA)
+        e += 1
+    end
+    return e
+end
+
+# --- the path-wise dependency bounds ------------------------------------------
+#
+# The guard counts elementary coefficient operations (additions, sign
+# changes, multiplications by i, halvings) on one dependency chain from an
+# input coefficient to a result.  Such a chain, projected onto the network,
+# is a directed path: it stays on one role stream through an edge (whose r
+# residual vectors are r child calls in sequence, plus their inverse-child
+# wrappers), and at a gate it either stays on its wire or moves from a source
+# wire to a target wire.  The paper (and Colkitt's stopped-depth guard)
+# instead concatenates every gate and all s child calls of a node, giving
+# A(e) ≤ s A(e/m) + 64(W+m+1)^3; following one path gives
+# A(e) ≤ q A(e/m) + E with
+#   q: the largest number of child calls on one path,
+#   E: the largest number of local operations on one path: at a gate an
+#      update with n terms costs at most n + 2 (one coefficient sign and one
+#      halving, then the remaining sequential additions), an edge costs 4
+#      per child (sign passes and phase of an inverse child), and the
+#      endpoint corrections cost 4 (pre sign, post sign, post phase, the
+#      route sign).
+
+# The largest total weight of a dependency path through an explicit network,
+# by dynamic programming in gate order: `edgecost(r)` for an edge of residual
+# rank r, `gatecost(n)` for passing an update with n terms, `pre`/`post` at
+# the endpoints.
+function path_dp(net::LinearNetwork, edgecost, gatecost, pre, post)
+    W = net.W
+    cur = copy(net.src_label)
+    val = [isempty(net.pre_z[w]) ? zero(pre) : pre for w in 1:W]
+    rank(from, to) = from == to ? 0 : abs(first(edge_residual(net, from, to)))
+    for g in net.gates
+        touched = Int[]
+        for u in g.updates
+            push!(touched, u.target)
+            append!(touched, first.(u.terms))
+        end
+        unique!(touched)
+        for w in touched
+            val[w] += edgecost(rank(cur[w], g.label))
+            cur[w] = g.label
+        end
+        v0 = copy(val)                              # gates read their saved inputs
+        for u in g.updates
+            srcs = first.(u.terms)
+            isempty(srcs) && continue
+            u.target in srcs && throw(ArgumentError("a gate reads its own target"))
+            val[u.target] = max(v0[u.target], maximum(v0[srcs])) + gatecost(length(srcs))
+        end
+    end
+    for w in 1:W
+        val[w] += edgecost(rank(cur[w], net.snk_label[w])) + post
+    end
+    return maximum(val)
+end
+
+path_bounds(net::LinearNetwork) =
+    (big(path_dp(net, r -> r, n -> 0, 0, 0)), big(path_dp(net, r -> 4r, n -> n + 2, 1, 3)))
+
+# The closed form for the complex motif of any h, used for the paper's
+# network.  Every gate gives one common label to all its wires, so along a
+# path Σ r = dim(end) - dim(start) + 2 Σ(decreases) ≤ m + 2 Σ(decreases).
+# The only decreasing edges are the central returns, each of loss h
+# (checked in the residual table), and within one stage invocation every
+# central return lies between the same two schedule rows, while a path never
+# re-enters an earlier row; invocations of one stage share no wires.  So a
+# path meets at most one return per stage: q = m + 6h.  In each stage
+# invocation a path meets at most one gate per schedule row (the gates of a
+# row touch disjoint wires), so at most 24 gates, each with at most
+# T = max(v, z, C(h-1, 2), 4) terms: E = 24(T + 2) + 4q + 4.
+function path_bounds(c::MotifCounts)
+    c.kind === :complex || throw(ArgumentError("the layer uses the complex network"))
+    q = big(c.m) + 6c.h
+    T = max(c.v, c.z, binomial(big(c.h) - 1, 2), big(4))
+    return q, 24 * (T + 2) + 4q + 4
+end
+
+# --- whole-residual children ----------------------------------------------------
+#
+# After the basis change of an edge, its a residual vectors occupy slots 1..a,
+# i.e. the contiguous a f selected bits; with B the slots of inverse kernels,
+#   ⊗_j (C^{ε_j})^{⊗f} = (-i)^{f|B|} Z_B C^{⊗af} Z_B,
+# so the a children on f bits can be one child on a f bits (for a < m, a
+# strict contraction).  That lowers the time moment, since a child of width
+# a f costs (a/m)^σ < a m^-σ of its parent's volume, but deepens the
+# dependency chain: (a f)^ρ > a f^ρ.  So only edges the guard can afford are
+# batched: those with 2a > q, of which one path meets at most one (its child
+# ranks sum to at most q), and with the path moment
+#   (q - a)/m^ρ + (a/m)^ρ ≤ θ̄ < 1,   ρ = GUARD_RHO, θ̄ = GUARD_THETA,
+# decided exactly via m^ρ ≥ M = ⌊m^(6/5)⌋ and, with t = 1 - a/m,
+# (1 - t)^(6/5) ≤ 1 - (6/5) t + (3/25) t²/(1 - t).  The bound increases with
+# a, so the batched ranks form an interval (q/2, a_max].
+const GUARD_RHO = 6 // 5
+const GUARD_THETA = 9999 // 10000
+# ⌊m^ρ⌋, exactly
+function mpow_rho_floor(m::Integer)
+    num, den = numerator(GUARD_RHO), denominator(GUARD_RHO)
+    target = big(m)^num
+    M = big(m)^cld(num, den)                        # ≥ m^ρ
+    lo, hi = big(0), M + 1                          # lo^den ≤ target < hi^den
+    while hi - lo > 1
+        mid = (lo + hi) >> 1
+        mid^den <= target ? (lo = mid) : (hi = mid)
+    end
+    return lo
+end
+function bulk_path_moment_ok(a::Integer, q::Integer, m::Integer, M::Integer)
+    t = (m - a) // big(m)
+    U = (q - a) // M + 1 - GUARD_RHO * t + (3 // 25) * t^2 / (1 - t)
+    return U <= GUARD_THETA
+end
+function bulk_range(q::Integer, m::Integer)
+    M = mpow_rho_floor(m)
+    lo = Int(fld(q, 2)) + 1
+    hi = Int(m) - 1
+    while hi >= lo && !bulk_path_moment_ok(hi, q, m, M)
+        hi -= 1
+    end
+    return lo, hi
+end
+
+function LayerCtx(net::LinearNetwork, d::Int, p::Int; leaf::Int=stop_width(d),
+                  bulk::Tuple{Int,Int}=bulk_range(first(path_bounds(net)), net.m))
+    q, E = path_bounds(net)
+    LayerCtx(net, big(net.W), big(net.m), big(residual_rank_sum(net)), q, E, bulk..., d, leaf, p,
              Dict{Tuple{Int,Int},Tuple{Vector{F2Vec},Vector{Int}}}())
 end
-function LayerCtx(counts::MotifCounts, d::Int, p::Int; leaf::Int=ceil(Int, sqrt(d)))
-    counts.kind === :complex || throw(ArgumentError("the layer uses the complex network"))
-    ops = 24counts.W^3 + 4counts.s + 4counts.W + 4
-    LayerCtx(nothing, counts.W, big(counts.m), counts.s, ops, d, leaf, p,
+function LayerCtx(counts::Union{MotifCounts,CompressedCounts}, d::Int, p::Int; leaf::Int=stop_width(d))
+    q, E = path_bounds(counts)
+    LayerCtx(nothing, counts.W, big(counts.m), counts.s, q, E, bulk_range(q, counts.m)..., d, leaf, p,
              Dict{Tuple{Int,Int},Tuple{Vector{F2Vec},Vector{Int}}}())
 end
-# the paper's layer: the h = 46 complex network (Colkitt's h46-nonadjacent-78
-# patch; the preprint's original choice was h = 100)
-const PAPER_NETWORK = motif_counts(46, :complex)
+isbulk(ctx::LayerCtx, a::Integer) = ctx.bulk_lo <= a <= ctx.bulk_hi
+# The layer's network: the compressed complex network at h = 28
+# (sidecircuit.jl; R = 93838 side roles, addition depth 23, injection
+# fan-in 12, as the tests rebuild).  With no bit network to balance against,
+# h is chosen for the complex time exponent alone, which with whole-residual
+# children peaks at h = 28 over even h (σ = 1 - 728/10^9); the side-wire
+# motif's best is h = 25 (σ = 1 - 418/10^12 unbatched, 1 - 135/10^10
+# batched).
+const PAPER_NETWORK = CompressedCounts(28, 93838, 23, 12)
 paper_layer_ctx(d::Int, p::Int) = LayerCtx(PAPER_NETWORK, d, p)
 
-# number of selected bits processed individually before the rows are formed
-function q0_bits(ctx::LayerCtx)
-    lw = ndigits(ctx.W - 1, base=2)                      # ⌈log2 W⌉
-    lm = ceil(Int, log(2 * ctx.d) / log(Float64(ctx.m)))  # ⌈log_m 2d⌉
-    lm = max(lm, 1)
-    # exact: smallest k with m^k ≥ 2d
-    while ctx.m^lm < 2 * ctx.d; lm += 1; end
-    while lm > 1 && ctx.m^(lm - 1) >= 2 * ctx.d; lm -= 1; end
-    return lw * lm
+# The path-wise guard with whole-residual children.  A node on e = m f + r
+# bits applies its r leftover kernels individually (8r) and runs the network
+# on m f bits; a path meets singleton children of width f, at most one bulk
+# child of width a f, and E local operations.  Claim A(u) ≤ K u^ρ: a leaf
+# has A(u) ≤ 8u ≤ 8u^ρ, and an internal node (e ≥ m) has
+#   A(e) ≤ K e^ρ max(q/m^ρ, (q - a)/m^ρ + (a/m)^ρ) + E + 8m ≤ θ̄ K e^ρ + E + 8m,
+# at most K e^ρ once K ≥ (E + 8m)/((1 - θ̄) M).  The layer runs the network
+# once on all D ≤ d selected bits, and the outer phases and b^D add
+# D/2 + 9 ≤ 10 d^ρ, so every layer has dependency depth Δ ≤ C_0 d^{C_1},
+# C_0 = K + 10, C_1 = ρ = 6/5, and the component width p + 2Δ + 3 is
+# O(log n) once Δ ≤ p.  For the h = 28 compressed network: q = 22120,
+# E = 110018, bulk ranks (11060, 21928], C_0 = 17632.  (The paper's
+# concatenated guard had C_0 ≈ 2^311, C_1 ≈ 5.)
+const GUARD_C1 = GUARD_RHO
+function guard_c0(c::Union{MotifCounts,CompressedCounts})
+    q, E = path_bounds(c)
+    M = mpow_rho_floor(c.m)
+    q // M <= GUARD_THETA || throw(ArgumentError("the path-wise guard needs q ≤ θ̄ m^ρ"))
+    v = (E + 8c.m) // ((1 - GUARD_THETA) * M)
+    return max(big(8), cld(numerator(v), denominator(v))) + 10
 end
+const GUARD_C0 = guard_c0(PAPER_NETWORK)
 
-# Dependency-depth bound of the C layer on e bits (paper, guard-width bound):
-# A(e) ≤ s A(e/m) + E at an internal node, A(e) ≤ 8e at a leaf.
-function depth_bound(ctx::LayerCtx, e::Int)
-    if e < ctx.m || e < ctx.leaf || e % ctx.m != 0
-        return big(8e)
+# Dependency-depth bound of the C layer on e bits for an explicit network,
+# the path maximum taken exactly: singleton edges cost r (A(f) + 4), bulk
+# edges A(a f) + 4, gates and endpoints as in path_bounds, plus 8r for the
+# leftover kernels.
+function depth_bound(ctx::LayerCtx, e::Int, memo::Dict{Int,BigInt}=Dict{Int,BigInt}())
+    get!(memo, e) do
+        m = Int(ctx.m)
+        if ctx.net === nothing || e < m || e < ctx.leaf
+            return big(8e)
+        end
+        f, r = divrem(e, m)
+        Af = depth_bound(ctx, f, memo)
+        edgecost(a) = isbulk(ctx, a) ? depth_bound(ctx, a * f, memo) + 4 : a * (Af + 4)
+        return 8r + path_dp(ctx.net, edgecost, n -> n + 2, big(1), 3)
     end
-    return ctx.s * depth_bound(ctx, e ÷ Int(ctx.m)) + ctx.gate_ops
 end
 
-# Guard bits for a layer on D selected bits: depth of the C layer on the
-# largest piece, the q_0 individual kernels, and the final b^D scale.
+# Guard bits for a layer on D selected bits: depth of the C layer on all of
+# them, and the final b^D scale.
 function guard_bits(ctx::LayerCtx, D::Int)
-    q0 = q0_bits(ctx)
-    rest = max(D - q0, 0)
-    A = big(8 * min(D, q0))
-    if rest > 0 && ctx.net !== nothing
-        # base-m pieces of the remaining bits; their depths concatenate
-        A += sum_piece_depth(ctx, rest)
-    elseif rest > 0
-        A += big(8rest)
-    end
-    A += D ÷ 2 + 9
+    A = depth_bound(ctx, D) + D ÷ 2 + 9
     A > 1 << 20 && throw(ArgumentError("guard bound $A too large to instantiate"))
     return Int(A)
-end
-function sum_piece_depth(ctx::LayerCtx, rest::Int)
-    m = Int(ctx.m)
-    total = big(0)
-    e = 1
-    while e * m <= rest; e *= m; end
-    r = rest
-    while e >= 1
-        total += (r ÷ e) * depth_bound(ctx, e)
-        r %= e
-        e ÷= m
-    end
-    return total
 end
 
 # --- elementary kernels -------------------------------------------------------
@@ -160,12 +302,19 @@ end
 # bits of x are laid out slot-major: bit (h-1) f + j is x_{h,j}, the selected
 # bit of chunk j in slot h (1 ≤ h ≤ m, 0 ≤ j < f).
 
-# Apply C^{⊗e} to every row of the stream.
+# Apply C^{⊗e} to every row of the stream.  For e = m f + r the top r bits
+# are processed individually and then join the row index, so the network
+# runs on m f bits (children have mixed widths f and a f).
 function c_group!(S::Vector{GC{L}}, R::Int, e::Int, ctx::LayerCtx) where {L}
     e == 0 && return S
     m = ctx.m
-    if ctx.net === nothing || e < m || e < ctx.leaf || e % m != 0
+    if ctx.net === nothing || e < m || e < ctx.leaf
         return c_kernels!(S, 0:e-1)
+    end
+    r = e % Int(m)
+    if r > 0
+        c_kernels!(S, e-r:e-1)
+        return c_group!(S, R << r, e - r, ctx)
     end
     net = ctx.net
     W = net.W
@@ -290,8 +439,18 @@ function frame_change!(S::Vector{GC{L}}, R::Int, e::Int, f::Int, from::Int, to::
     @inbounds for g in 0:R-1, x in 0:blk-1
         tmp[g*blk+x+1] = S[g*blk+perm_M[x+1]+1]
     end
-    for h in 1:ρ
-        child_slot!(tmp, R, e, f, h, eps[h], ctx)
+    if isbulk(ctx, ρ)
+        # one child on slots 1..ρ: (-i)^{f|B|} Z_B C^{⊗ρf} Z_B
+        neg = [h for h in 1:ρ if eps[h] == -1]
+        zmask = isempty(neg) ? 0 : reduce(|, ((1 << f) - 1) << ((h - 1) * f) for h in neg)
+        sign_mask!(tmp, zmask)
+        child_bits!(tmp, R, e, 0, ρ * f, ctx)
+        sign_mask!(tmp, zmask)
+        scale_ipow!(tmp, -f * length(neg))
+    else
+        for h in 1:ρ
+            child_slot!(tmp, R, e, f, h, eps[h], ctx)
+        end
     end
     # S = P_M g : S[x] = g[M^{-1} x]
     @inbounds for g in 0:R-1, x in 0:blk-1
@@ -339,31 +498,7 @@ function child_slot!(S::Vector{GC{L}}, R::Int, e::Int, f::Int, h::Int, eps::Int,
             isodd(count_ones(x & smask)) && (S[g*blk+x+1] = -S[g*blk+x+1])
         end
     end
-    # gather the slot's f bits as the active bits of a child stream whose rows
-    # are (g, the other e-f bits)
-    other = e - f
-    lomask = (1 << off) - 1
-    child = Vector{GC{L}}(undef, R * blk)
-    cblk = 1 << f
-    @inbounds for g in 0:R-1, y in 0:(1<<other)-1
-        ylo = y & lomask
-        yhi = y >> off
-        base = (yhi << (off + f)) | ylo
-        row = g * (1 << other) + y
-        for z in 0:cblk-1
-            child[row*cblk+z+1] = S[g*blk+(base|(z<<off))+1]
-        end
-    end
-    c_group!(child, R * (1 << other), f, ctx)
-    @inbounds for g in 0:R-1, y in 0:(1<<other)-1
-        ylo = y & lomask
-        yhi = y >> off
-        base = (yhi << (off + f)) | ylo
-        row = g * (1 << other) + y
-        for z in 0:cblk-1
-            S[g*blk+(base|(z<<off))+1] = child[row*cblk+z+1]
-        end
-    end
+    child_bits!(S, R, e, off, f, ctx)
     if eps == -1
         @inbounds for g in 0:R-1, x in 0:blk-1
             isodd(count_ones(x & smask)) && (S[g*blk+x+1] = -S[g*blk+x+1])
@@ -373,32 +508,46 @@ function child_slot!(S::Vector{GC{L}}, R::Int, e::Int, f::Int, h::Int, eps::Int,
     return S
 end
 
+# C^{⊗w} on the w consecutive bits [off, off + w) of every row: gather them as
+# the active bits of a child stream whose rows are (g, the other e - w bits).
+function child_bits!(S::Vector{GC{L}}, R::Int, e::Int, off::Int, w::Int, ctx::LayerCtx) where {L}
+    blk = 1 << e
+    other = e - w
+    lomask = (1 << off) - 1
+    child = Vector{GC{L}}(undef, R * blk)
+    cblk = 1 << w
+    @inbounds for g in 0:R-1, y in 0:(1<<other)-1
+        ylo = y & lomask
+        yhi = y >> off
+        base = (yhi << (off + w)) | ylo
+        row = g * (1 << other) + y
+        for z in 0:cblk-1
+            child[row*cblk+z+1] = S[g*blk+(base|(z<<off))+1]
+        end
+    end
+    c_group!(child, R * (1 << other), w, ctx)
+    @inbounds for g in 0:R-1, y in 0:(1<<other)-1
+        ylo = y & lomask
+        yhi = y >> off
+        base = (yhi << (off + w)) | ylo
+        row = g * (1 << other) + y
+        for z in 0:cblk-1
+            S[g*blk+(base|(z<<off))+1] = child[row*cblk+z+1]
+        end
+    end
+    return S
+end
+
 # --- the layer -----------------------------------------------------------------
 
 # C^{⊗D} on the selected bit positions of a flat array (length a power of
-# two), following the row construction of the paper: the first q_0 selected
-# bits individually, then the rest in base-m pieces through the network.
+# two): all D selected bits as one group through the network (its mixed-width
+# recursion handles any D), the rows being the unselected bits.  The
+# closed-form networks cannot be instantiated, so their layers are
+# individual kernels.
 function c_layer!(A::Vector{GC{L}}, selbits::Vector{Int}, ctx::LayerCtx) where {L}
-    D = length(selbits)
-    q0 = q0_bits(ctx)
-    if ctx.net === nothing || D <= q0
-        return c_kernels!(A, selbits)
-    end
-    c_kernels!(A, selbits[1:q0])
-    rest = selbits[q0+1:end]
-    m = Int(ctx.m)
-    e = 1
-    while e * m <= length(rest); e *= m; end
-    pos = 1
-    while e >= 1
-        while length(rest) - pos + 1 >= e
-            piece = rest[pos:pos+e-1]
-            group_through_stream!(A, piece, ctx)
-            pos += e
-        end
-        e ÷= m
-    end
-    return A
+    ctx.net === nothing && return c_kernels!(A, selbits)
+    return group_through_stream!(A, selbits, ctx)
 end
 
 # Gather the entries of A into a stream whose active bits are `piece`, run

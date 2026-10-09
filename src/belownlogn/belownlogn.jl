@@ -9,6 +9,7 @@ using ..NativeBigInt: Limb, mul!, normlen, negate_twos!, NBig, nbig_from_limbs
 include("fixedwidth.jl")
 include("f2.jl")
 include("motifs.jl")
+include("sidecircuit.jl")
 include("layers.jl")
 include("synthetic.jl")
 include("resampling.jl")

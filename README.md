@@ -58,20 +58,23 @@ Dispatch thresholds are benchmark-tuned (`bench/bench_kernels.jl`).
   zero-padding waste is ≤ ~12.5% at small sizes and ≤ ~7% once transforms go
   DRAM-bound. Squaring runs one forward transform instead of two.
 
-- **Multiplication below n log n (`src/belownlogn/`):** the deterministic
-  O(n (log n)^(1−κ)) algorithm of the OpenAI preprint *Integer multiplication
-  below n log n* (September 23, 2026) with the parameter and network
-  improvement of Colkitt's *A sharper exponent for integer multiplication*
-  (κ = 2^−78; the preprint had 2^−182), implemented in the RAM model: Chinese-remainder axis layout, Gaussian resampling with both
-  permutations retained in the transform, Bluestein chirp, coefficient
-  twist, Nussbaumer synthetic transforms over Z[i][y]/(yʳ+1) with the
-  paper's simultaneous butterfly layers, signed Kronecker ring products
+- **Multiplication below n log n (`src/belownlogn/`), log-RAM variant:** the
+  construction of the OpenAI preprint *Integer multiplication below n log n*
+  (September 23, 2026), re-parametrized for Fürer's log-RAM (unit cost on
+  O(log n)-bit words), where SS-C is already O(n) and this construction gives
+  **O(n / (log n)^κ) with κ = 119/10⁹ ≈ 2^−23**: everything that only moves
+  address bits along a Turing tape is dropped, the compressed h = 28 complex
+  network of Colkitt's batched-23 patch is used alone with whole-residual
+  children on its large-rank edges,
+  ε = 10/61. Chinese-remainder axis layout, Gaussian resampling
+  with both permutations retained in the transform, Bluestein chirp,
+  coefficient twist, Nussbaumer synthetic transforms over Z[i][y]/(yʳ+1)
+  with the simultaneous butterfly layers, signed Kronecker ring products
   through `mul!`, rounding and radix-2ᵇ carry recovery. Exact for every
   input length (p is re-derived from the paper's error chain at finite n).
-  `mul!` dispatches to it at the paper's actual cutoff, its hypothesis
-  K = ⌊d^c⌋ ≥ 6 on the chunk width, which is n ≥ 2^(D^40) bits with
-  D = ⌈6^(10^12/9)⌉: `MUL_BELOWNLOGN_THRESHOLD` is 6 on the K scale and the
-  predicate is exact integer arithmetic over any `Integer` size.
+  `mul!` dispatches to it where all its explicit size hypotheses hold,
+  n ≥ 2^65747 bits (b = ⌈log₂ n⌉ ≈ 2¹⁶; the binding one is the error chain),
+  decided by exact integer arithmetic over any `Integer` size.
   See "Multiplication below n log n" below.
 
 - **Division (`src/div.jl`):** multi-limb `divrem!` — Knuth Algorithm D over
@@ -143,51 +146,188 @@ Dispatch thresholds are benchmark-tuned (`bench/bench_kernels.jl`).
 
 ## Multiplication below n log n
 
-`src/belownlogn/` implements the preprint's construction as written, with the
-tape-only parts (address-chunk interchange by XOR streams, packed selected-bit
-additions) replaced by the array permutations they implement, since on a RAM
-those are free. The parameters are those of Douglas Colkitt's conditional
-improvement [*A sharper exponent for integer multiplication*](https://github.com/CrocSwap/integer-mult-bounds)
-(patch `h46-nonadjacent-78`): the h = 46 network, ε = 1/40,
-a = 9/(5·10¹¹), τ = σ = 1 − a, c = a/2, κ = 2^−78. Its other half, the
-nonadjacent axis routing that cuts the layout cost from d²(1 + ℓ^τ) to
-d(1 + ℓ^τ) full-field interchanges, is purely a tape schedule: here every
-axis is walked by stride, so it costs nothing and nothing needed to change.
-Everything that is model-independent is there:
+This branch analyzes the preprint's construction in Fürer's **log-RAM**
+([*How fast can we multiply large integers on an actual computer?*](https://arxiv.org/abs/1402.1811)):
+a RAM with unit-cost arithmetic (including `*`, `÷`) on O(log n)-bit words
+and random access. There the n log n question moves down a level: SS-C
+already runs in O(n) (Fürer, Theorem 1), the input is only n/log n words,
+and Fürer conjectures an Ω(n) lower bound (his §5, open problem). The
+OpenAI construction beats it for the same reason it beats n log n on a
+Turing machine: its rank-saving butterfly layers do fewer than log T
+additions per coefficient.
+
+**What changes from the Turing-machine version.** Every coefficient has
+Θ(p) = Θ(log n) bits, so it is O(1) words once the guard Δ is at most p, and
+a record moves at O(1) per word. So everything the paper (and Colkitt's
+[*A sharper exponent for integer multiplication*](https://github.com/CrocSwap/integer-mult-bounds)
+and its community rounds) spends on moving address bits along a tape is
+dropped, with the parameters it forced:
+
+- the bit network and its interchange exponent τ (chunk swaps, projector
+  batching, the controlled basis, compact controls and repair): a change of
+  binary basis is a gather and the role split a strided copy, so a layer
+  node costs O(1) words per coefficient and F(e) ≤ (s/W)·F(e/m) + O(1);
+- the chunk width K = ⌊d^c⌋ and c, the prefix-slot moves and chunk-exchange
+  rows, the CRT/axis layout row (axes are walked by stride);
+- the row reservation q₀ = ⌈log₂W⌉⌈log_m 2d⌉: the role split takes its rows
+  from any unselected address bits (polynomial index, other axes), so all D
+  selected bits go to the network as one group.
+
+**Cost rows** (word operations divided by n, as powers of p; T = Θ(n/p)):
+
+| Row | Cost | Power of p |
+|---|---|---|
+| simultaneous butterfly rounds | T ℓ d^λ′ | −ε(1−λ′) |
+| Gaussian line maps (p-bit products are O(1)) | T d √p α | −(1/4 − 3ε/2) |
+| chirps, twists, CRT map | T d | −(1 − ε) |
+| packed ring products (SS-C on log n-bit words) | n log(rp)/p | −ε |
+| input, digits, carries, scaling | T | −1 |
+
+with σ < λ < λ′ and σ + β(1−σ) < λ′. Side conditions: εC₁ < 1 (guard),
+ε < 1/4 (γ = o(b)), 1 − 2ε > 0 (prime intervals).
+
+**Parameters** (`LOGRAM_*` in `assembly.jl`, certified exactly in
+`test_belownlogn.jl`):
+
+- **Network: the compressed complex network at h = 28** (`sidecircuit.jl`).
+  This is the complex side of Colkitt's batched-23 patch. It keeps the
+  triple-based motif (data banks, h + 1 central wires, gather and scatter,
+  labels in F₂^h) but replaces the v·z side wires of every invocation with
+  a cancellation-free addition circuit:
+  - **Disjoint sums** come from Zhihao Chen's paired weighted-triple
+    producer (PR #7). There is one piece per target, split at injection
+    until it leaves an outside point uncovered.
+  - **Pair stars** are prefix/suffix sums (PR #3).
+  - **Roles.** Every node is a reversible role, so an invocation has
+    R = additions + pieces side roles running the transparent 12-step
+    schedule.
+  - **Bank sharing** (PR #4). Stage-1 and stage-3 auxiliary banks are
+    shared, joined by an increasing edge of rank m − 2h.
+
+  `sidecircuit.jl` ports the Python producers exactly (iteration orders
+  included). It reproduces batched-23's 61,022 additions, 32,816 pieces and
+  R = 93,838. The side map is checked exactly at h = 8, 10, 12, 28, and one
+  invocation is simulated over Q with arbitrary scratch in both directions.
+  The network enters as `CompressedCounts`:
+  W = 2v²(v + R + h + 1) = 2,085,111,546,336,
+  s = Wm − 2N + 2L = 45,772,350,635,112,192, η_c = 5/12,693,352, all as
+  batched-23 prints them.
+- **Whole-residual children** (batched-23's bulk children). After an
+  edge's basis change, its a residual vectors occupy slots 1..a, a
+  contiguous a·f bits, and ⊗(C^{ε_j})^{⊗f} = (−i)^{f|B|} Z_B C^{⊗af} Z_B. So
+  the a children can be one child on a·f bits.
+  - **Time.** A child of width a·f costs (a/m)^σ of its parent's volume
+    instead of a·m^−σ.
+  - **Depth.** The chain deepens: (af)^ρ > a·f^ρ. So only edges the guard can
+    afford are batched: rank above q/2 (one per path) and path moment
+    (q−a)/m^ρ + (a/m)^ρ ≤ θ̄ = 9999/10000 at ρ = 6/5. At h = 28 that is the
+    interval (11060, 21928]. It holds both classes: the bank joins
+    (m − 2h = 21896) and the stage-2 exits (m − h² = 21168), with
+    v²(R + h + 1) copies each.
+  - **Mixed widths.** Widths e = m·f + r run their r leftover bits as
+    individual kernels, so the recursion takes any width.
+- **Certificate.** The time moment certifies **σ = 1 − 728/10⁹**.
+  batched-23 certified 1 − 7/10⁷ for the same network.
+- **Choice of h.** Over even h (bank sharing pairs the points), σ peaks at
+  h = 28 (a_c ≈ 7.293·10⁻⁷; 7.252·10⁻⁷ at h = 30). The side-wire motif
+  peaks at h = 25 instead, with σ = 1 − 418/10¹² unbatched and
+  1 − 135/10¹⁰ batched.
+- **Stopping.** β = 1/1000 (leaves at e¹⁰⁰⁰ < d).
+- **Path-wise guard.** The paper's guard (and Colkitt's stopped-depth
+  version) chains every gate and all s ≈ Wm child calls of a node:
+  A(e) ≤ s·A(e/m) + 64(W+m+1)³, so C₀ ≈ 2³¹¹ and C₁ = 5 − 4β + ζ. One
+  dependency chain only follows one path through the network, though:
+  - **q, the child calls on one path.** Gates give all their wires one
+    label, so a path's child calls are Σ|Δdim| = Δdim(endpoints) + 2·(its
+    decreases), and only the central returns (loss h) decrease, at most once
+    per stage. So q = m + 6h = 22,120 at h = 28.
+  - **E, the local operations on one path.** Per stage, a path meets each
+    of the 12 schedule steps at most once:
+    - L and L⁻¹: a chain of at most depth + 1 = 24 addition nodes;
+    - J: at most 12 injected pieces;
+    - G: at most v = 3276 terms;
+    - R: 4 terms;
+    - V: 1 term.
+
+    Adding 4 operations per child and 4 at the endpoints gives
+    E = 110,018. The paper's E is 64(W+m+1)³ ≈ 2¹³².
+  - **The bound.** With at most one bulk child per path, A(u) ≤ K·u^ρ by
+    induction, where K = ⌈(E + 8m)/((1−θ̄)·m^ρ)⌉. That gives Δ ≤ C₀ d^{C₁}
+    with C₀ = 17,632 and C₁ = 6/5. A dynamic program over the explicit
+    side-wire networks (`path_dp`) checks q and E at h = 3, 4, and gives the
+    exact depth bound the layer uses for explicit networks.
+- **Exponent.** ε = 10/61 (the Gaussian row caps ε < 1/6),
+  λ = 1 − 727/10⁹, λ′ = 1 − 726/10⁹. The butterflies bind at
+  ε(1−λ′) = 7260/(61·10⁹), and **κ = 119/10⁹ ≈ 2^−23**.
+
+  | Complex network (log-RAM) | κ |
+  |---|---|
+  | side-wire h = 25 | 68/10¹² |
+  | + whole-residual children | 218/10¹¹ |
+  | compressed h = 28 + whole-residual children | 119/10⁹ |
+
+So the construction multiplies in O(n/(log n)^κ) word operations, o(n).
+For comparison, the Turing-machine exponent of the same construction under
+Colkitt's patch 78 is 2^−78.
+
+**Cutoff.** `BelowNLogN.size_hypotheses_ok(b)` checks every explicit size
+hypothesis exactly at b = ⌈log₂ n⌉, using worst cases over n:
+- d ≥ 2;
+- the guard Δ ≤ p;
+- the error chain at p = 6b;
+- 2 ≤ α < √p;
+- the prime intervals and prime counts;
+- the role-split rows.
+
+The error chain binds. It needs γ = 2dα² ≈ 7d²√b below b (the paper
+states the sufficient γ ≤ b/4). The hypotheses hold in windows from
+b = 15,511 and for every b ≥ 65,747, i.e. n ≥ 2^65747 bits. The bulk
+children's larger guard (C₀ = 17,632, C₁ = 6/5) only moves the lower
+windows:
+
+| Cutoff from | log₂ log₂ n |
+|---|---|
+| Turing-machine construction (patch 78, K ≥ 6) | 1.15·10¹³ |
+| log-RAM, the paper's guard (C₀ ≈ 2³¹¹, C₁ ≈ 5) | ≈ 1721 |
+| log-RAM, path-wise guard, the paper's γ ≤ b/4 | ≈ 28 |
+| log-RAM, path-wise guard, exact error chain | ≈ 16 |
+
+Satisfying the hypotheses is not the same as saving work. A layer's
+recursion only engages once a group holds e ≥ m selected bits, which needs
+d ≥ m = 21952, i.e. b ≥ 2⁸⁸. Between b ≈ 2¹⁶ and 2⁸⁸ every layer is still
+individual kernels.
+
+What is implemented:
 
 - **The finite networks (`motifs.jl`).** Both constructions of Section 3 for
   any h: the three-stage, eight-row copy/gather/scatter/side-injection
   schedule over the three-element subsets of [h], the binary subspace labels
-  of the complex network, and the closed-form counts. At Colkitt's h = 46
-  the complex network has W = 130,865,855,373,752,400 wires, labels in
-  F₂^97336, residual rank s = 12,737,958,894,652,805,035,200 and relative
-  deficit 7/22,253,827,054; at the preprint's h = 100 it has
-  W = 1,873,807,244,643,542,670,000, s = 1,873,807,244,636,671,267,308,000,000
-  and deficit 73/19,906,842,167,500. All printed constants of both documents
-  (wire counts, residual ranks, deficits and loss ratios of both networks)
-  are reproduced. The scalar exchange lemma and the residual table (nesting,
-  the I·c central returns of loss h, Σ|Δdim| = Wm − 2N + 2L) are checked at
-  h = 3, 4. The smallest h whose deficit is positive at all is 22, with
-  W ≈ 1.1·10¹³ and frames on 2^10648 addresses per role, so the paper's
-  network is never instantiated; it enters as its constants.
+  of the complex network, and the closed-form counts. The constants printed
+  by the preprint (h = 100), Colkitt's patch 78 (h = 46) and batched-23
+  (complex h = 25) are reproduced. The scalar exchange lemma and the residual
+  table (nesting, the I·c central returns of loss h, Σ|Δdim| = Wm − 2N + 2L)
+  are checked at h = 3, 4.
+- **The compressed network (`sidecircuit.jl`).** The side circuit and its
+  roles are built for any even h ≥ 8. The bank-sharing network enters as
+  closed-form counts, verified as described above. Neither the side-wire
+  networks at h ≥ 22 nor the compressed one can be instantiated: their
+  frames act on 2^m addresses per role.
 - **The frame engine and simultaneous layer (`layers.jl`).** Role streams,
   frames C_U = H^⊗m diag(i^wt(P_U x)) H^⊗m, one child C^⊗f per orthonormal
   residual vector with inverse children as (−i)^f Z C Z, endpoint Z
   corrections, the guard-width recurrence, one truncation per layer. It is
   exercised for real on small networks and agrees with explicit frame
-  matrices; with the h = 46 constants q₀ = ⌈log₂W⌉⌈log_m 2d⌉ = 57 (71 at
-  h = 100) exceeds every layer that fits in memory, so the multiplication
-  takes the individual-kernel path exactly as the paper's cutoff analysis
-  says it must.
+  matrices, including whole-residual children and leftover widths on a
+  three-dimensional miniature. The h = 28 network cannot be instantiated,
+  so its layers are individual kernels.
 - **Transforms and recovery (`synthetic.jl`, `resampling.jl`,
   `assembly.jl`).** Verified against exact rational references
   (transforms, ring products, convolutions) and BigFloat DFTs (resampling
   identity R F_s = 2^γ B₀ Q F_t A, both signs), and end to end against
   `BigInt` from 1 bit to 2²⁰ bits with one, two and three axes.
 
-The paper's own parameter formulas apply at every size. They give
-d = ⌊⌈log₂ n⌉^(1/40)⌋ = 1 axis for every n below 2^(2^40) bits (the
-preprint's ε = 2^−75 needed 2^(2^75)), so the
+The parameter formulas apply at every size. They give
+d = ⌊⌈log₂ n⌉^(10/61)⌋ = 1 axis for every n up to 2^68 bits, so the
 construction degenerates to: resample the digit vector to a power-of-two
 length, chirp it, and perform the one remaining negacyclic convolution as
 four integer products through the established multiplier. Concretely, an
@@ -203,8 +343,9 @@ plus three Gaussian resamplings, which is where the time goes:
 | 65k | 2 | 244 | 16384 | 3.2 s | 4.5 s | 48 µs | 93,000 |
 | 262k | 3 | 393 | 65536 | 3.7 s | 62 s | 203 µs | 304,000 |
 
-The asymptotic saving is a factor (log₂ n)^(2^−78); at n = 2⁶⁴ that is
-1 + 1.4·10⁻²³, up from the preprint's 1 + 7·10⁻⁵⁵.
+(The table was measured on the Turing-machine parametrization; at these
+sizes d and the code path are the same.) The asymptotic log-RAM saving over
+SS-C is a factor (log₂ n)^κ; at n = 2⁶⁴ that is 1 + 5·10⁻⁷.
 `bench/bench_belownlogn.jl` reproduces the table.
 `BelowNLogN.mul_belownlogn(x::NBig, y::NBig; d)` runs the algorithm directly.
 

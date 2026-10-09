@@ -17,10 +17,12 @@
 # summing to s = Wm - 2N + 2L < Wm.  Those labels are what the array
 # engine in layers.jl turns into frame changes.
 #
-# The preprint fixes h = 100 (W ≈ 1.9·10^21 wires); the improvement of
-# Colkitt (github.com/CrocSwap/integer-mult-bounds, patch h46-nonadjacent-78)
-# takes h = 46 (W ≈ 1.3·10^17, m = 97336), the winner of its exact search
-# over all h.  Even that network's frames act on 2^97336 addresses per role,
+# The preprint fixes h = 100 (W ≈ 1.9·10^21 wires); Colkitt's Turing-machine
+# improvement (github.com/CrocSwap/integer-mult-bounds) takes h = 46 to
+# balance the bit network's interchange saving against the complex one.  In
+# the log-RAM only the complex network is used (address interchange is
+# free), and h = 25 (W ≈ 5.9·10^13, m = 15625) maximizes its saving
+# η_c / log m.  Even that network's frames act on 2^15625 addresses per role,
 # so it exists here as closed-form counts (motif_counts) rather than as a
 # data structure; the generator
 # (complex_motif_network / bit_motif_network) builds the same construction
@@ -69,10 +71,35 @@ end
 # relative rank deficit η = (Wm - s)/(Wm); the saving exists iff η > 0
 motif_deficit(c::MotifCounts) = (c.W * c.m - c.s) // (c.W * c.m)
 
+# Residual ranks of the auxiliary and central edges of the complex motif, as
+# rank => multiplicity over the whole network (zero ranks dropped).  At stage
+# j put a = h^(j-1); an auxiliary wire passes 0 ⊂ B⊗t⊗Q ⊂ (B⊗F)⊥(P⊗t)
+# ⊂ (B⊗F)⊥(P⊗t^⊥) ⊂ A⊗F ⊂ F^⊗3, ranks a-1, (a-1)(h-1)+1, h-2, 1, m-ah
+# (stage 2 runs the same frames in reverse order of rows); a central wire
+# passes 0, B⊗F, A⊗F, B⊗F, A⊗F, F^⊗3, ranks (a-1)h, h, h, h, m-ah.  The data
+# wires carry the remaining s - Σ ranks.
+function aux_central_ranks(c::MotifCounts)
+    c.kind === :complex || throw(ArgumentError("only the complex motif"))
+    h, m = big(c.h), big(c.m)
+    naux, ncen = c.v^2 * c.v * c.z, c.v^2 * c.c        # per stage
+    hist = Dict{BigInt,BigInt}()
+    add!(r, k) = r > 0 && k > 0 && (hist[r] = get(hist, r, big(0)) + k)
+    for j in 1:3
+        a = h^(j - 1)
+        for r in (a - 1, (a - 1) * (h - 1) + 1, h - 2, 1, m - a * h)
+            add!(r, naux)
+        end
+        for r in ((a - 1) * h, h, h, h, m - a * h)
+            add!(r, ncen)
+        end
+    end
+    return hist
+end
+
 # The exponent σ with s/W < m^σ, as a Float64 (log_m(s/W)); the rational
-# bounds are σ = 1 - 2^-50 for h = 100 (preprint) and σ = 1 - 9/(5·10^11)
-# for h = 46 (Colkitt), certified by both deficits exceeding a·L with
-# L = 5743/500 > log m.
+# bounds are σ = 1 - 2^-50 for h = 100 (preprint), σ = 1 - 9/(5·10^11) for
+# h = 46 (Colkitt, both networks) and σ = 1 - 418/10^12 for the h = 25
+# complex network (η_c > a L with L = 966/100 > log m, then e^-x > 1 - x).
 motif_exponent(c::MotifCounts) = log(Float64(c.s // c.W)) / log(Float64(c.m))
 
 # --- the explicit networks ----------------------------------------------------
@@ -119,10 +146,6 @@ struct LinearNetwork
     post_ipow::Vector{Int}
     names::Vector{String}
 end
-
-# how many elementary scalar operations a gate schedule can put on one
-# dependency chain (paper, guard-width bound: at most 2W^2 per gate)
-gate_terms(net::LinearNetwork) = sum(g -> sum(u -> length(u.terms), g.updates; init=0), net.gates; init=0)
 
 # all three-element subsets of 0:h-1 as sorted tuples, lexicographic
 triples(h::Int) = [(a, b, c) for a in 0:h-1 for b in a+1:h-1 for c in b+1:h-1]

@@ -53,18 +53,26 @@ cover:
   beat them everywhere — git history has them; don't reintroduce variants
   without benchmark cause.
 - **`src/belownlogn/`** is the preprint algorithm "Integer multiplication
-  below n log n" (OpenAI, 2026-09-23) with the parameter and network
-  improvement of Colkitt (CrocSwap/integer-mult-bounds, κ = 2^−78, h = 46),
-  implemented faithfully in the RAM model and exact at every size; `mul!`
-  dispatches to it at the paper's real cutoff, the chunk width
-  K = ⌊d^c⌋ ≥ 6, which `MUL_BELOWNLOGN_THRESHOLD` stores as 6 on the K
-  scale and evaluates with exact integer arithmetic (nothing representable
-  reaches it), and it is 10⁴–10⁵× slower than the fp NTT at every size. It is the one engine
+  below n log n" (OpenAI, 2026-09-23), on this branch re-parametrized for
+  Fürer's log-RAM (unit cost on O(log n)-bit words; arXiv 1402.1811), where
+  it gives O(n/(log n)^κ), κ = 119/10⁹: tape-only machinery (bit network,
+  chunk width K, row reservation q₀) is dropped, the compressed h = 28
+  complex network (`sidecircuit.jl`, an exact port of the PR #3/#7
+  producers, R = 93838) is used alone with whole-residual children on
+  large-rank edges,
+  ε = 10/61, and the exponent certificate (`LOGRAM_*` in assembly.jl) is
+  checked exactly in tests. It is exact at every size; `mul!` dispatches to
+  it where all explicit size hypotheses hold (`size_hypotheses_ok`, exact
+  integer arithmetic; the guard is path-wise, C₀ = 17632, C₁ = 6/5, and the
+  error chain binds at n ≥ 2^65747 bits, so nothing
+  representable reaches it), and it
+  is 10⁴–10⁵× slower than the fp NTT at every size. It is the one engine
   here that exists for correctness and faithfulness, not benchmarks; do not
   "tune" it into something else, and keep its tests (`test_belownlogn.jl`)
   exact against rational/BigFloat references. Include order inside the
-  submodule is the dependency order: fixedwidth → f2 → motifs → layers →
-  synthetic → resampling → assembly. `bench/bench_belownlogn.jl` times it.
+  submodule is the dependency order: fixedwidth → f2 → motifs → sidecircuit
+  → layers → synthetic → resampling → assembly. `bench/bench_belownlogn.jl`
+  times it.
 - `ext/NativeBigIntRandomExt.jl` is a weak-dependency extension (loaded when
   `Random` is available) providing `rand` over `NBig` ranges.
 
