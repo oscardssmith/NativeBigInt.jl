@@ -179,9 +179,9 @@ end
 @testset "paired-cube network (closed form)" begin
     pc = PAPER_NETWORK
     # per vertex: W_0 = 2v + R, rank mass m W_0 - 2v + 3ℓ with ℓ = h(h - 2), h = 22
-    @test (pc.m, pc.v, pc.R, pc.W0) == (66, 1320, 10523, 13163)
+    @test (pc.m, pc.v, pc.R, pc.W0) == (66, 1320, 9412, 12052)
     @test pc.v == 8 * binomial(11, 3)
-    @test BN.rank_mass(pc) == 867438 && BN.deficit(pc) == 1320 == 2pc.v - 3 * 22 * 20
+    @test BN.rank_mass(pc) == 794112 && BN.deficit(pc) == 1320 == 2pc.v - 3 * 22 * 20
     @test maximum(keys(pc.children)) == 20 < pc.m     # no gauge corrections
     # |O(66, 2)| = 2^(2n-1) |Sp(2n-2, 2)|; |G| has 2145 bits
     @test pc.W == pc.G * pc.W0 && ndigits(pc.G, base=2) == 2145
@@ -393,8 +393,8 @@ end
     @test bulk_range(22120, c28.m) == (11061, 21928)
     @test guard_c0(c28) == 17632
     # the layer's network (paired cubes) uses its semantic guard: C_1 = 1 and
-    # the certificate's C_0, of 39206 bits
-    @test GUARD_C1 == 1 && GUARD_C0 == big(2)^39206
+    # the certificate's C_0 ≤ 2^210000
+    @test GUARD_C1 == 1 && GUARD_C0 == big(2)^210000
 end
 
 @testset "log-RAM exponent certificate" begin
@@ -408,10 +408,10 @@ end
     # The complex time exponent with whole-residual children:
     # Ξ(σ) = Σ w_i (m/r_i)^(1-σ) ≤ Σ w_i / (1 - (1-σ) ℓ_i) < 1 with rational
     # ℓ_i ≥ log(m/r_i), from e^x ≤ 1/(1-x).  The layer's paired-cube network
-    # at σ = 1 - 6648/10^7 (every residual one child), and for the record the
+    # at σ = 1 - 7002/10^7 (every residual one child), and for the record the
     # compressed h = 28 network at 1 - 728/10^9 (bulk: the bank joins and
     # stage-2 exits) and the side-wire h = 25 network at 1 - 135/10^10.
-    @test 1 - σ == 6648 // 10^7
+    @test 1 - σ == 7002 // 10^7
     pc = PAPER_NETWORK
     setprecision(BigFloat, 512) do
         upr(x) = rationalize(BigInt, x; tol=big(2)^-420) + big(1) // big(2)^400
@@ -452,8 +452,8 @@ end
     # correlation at 1 - 2ε), all above κ; the butterflies bind
     g = (ε * (1 - λp), 1 - 2ε, 1 - ε, ε)
     @test all(>(κ), g)
-    @test minimum(g) == g[1] == 298845 // 10^9
-    @test g[1] - κ == 45 // 10^9
+    @test minimum(g) == g[1] == 31473 // 10^8
+    @test g[1] - κ == 3 // 10^8
     @test 1 // 2^12 < κ < 1 // 2^11
 end
 
@@ -688,7 +688,7 @@ end
     @test pow_ge(big(6)^(10^6) , 9, 6, 9 * 10^6)          # band: exact powers decide
     @test !pow_ge(big(6)^(10^6) - 1, 9, 6, 9 * 10^6)
     # d at the cutoff scale, against brute-force roots
-    for b in (big(2)^71278 + 12345, big(3)^44970)
+    for b in (big(2)^381813 + 12345, big(3)^240895)
         d = paper_dimension(b)
         @test d^20 <= b^9 < (d + 1)^20
     end
@@ -704,11 +704,11 @@ end
     @test !reach(dstar)
     while !reach(dstar); dstar += 1; end
     B = max(bstart(dstar), cld(GUARD_C0 * dstar, 6))
-    @test paper_dimension(B) == dstar && ndigits(B, base=2) == 71279
+    @test paper_dimension(B) == dstar && ndigits(B, base=2) == 381814
     @test !size_hypotheses_ok(B - 1) && size_hypotheses_ok(B)
-    @test all(size_hypotheses_ok, (B + 1, 2B, big(2)^71320, big(2)^100000))
-    @test !any(size_hypotheses_ok, (2^17, 2^30, big(2)^50, big(2)^1000, big(2)^71220))
-    # no representable operand reaches the cutoff (b ≥ 2^71278)
+    @test all(size_hypotheses_ok, (B + 1, 2B, big(2)^381860, big(2)^500000))
+    @test !any(size_hypotheses_ok, (2^17, 2^30, big(2)^50, big(2)^1000, big(2)^381760))
+    # no representable operand reaches the cutoff (b ≥ 2^381813)
     for m in (1, 2, 3, 64, 2^20, 2^40, 2^57, typemax(Int) >> 1, typemax(Int), big(2)^100000)
         @test !above_belownlogn_cutoff(m)
     end

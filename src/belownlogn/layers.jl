@@ -198,7 +198,7 @@ LayerCtx(c::PairedCubeCounts, d::Int, p::Int; leaf::Int=stop_width(d)) =
              Dict{Tuple{Int,Int},Tuple{Vector{F2Vec},Vector{Int}}}())
 isbulk(ctx::LayerCtx, a::Integer) = ctx.bulk_lo <= a <= ctx.bulk_hi
 # The layer's network: the paired-cube network (sidecircuit.jl, m = 66,
-# σ = 1 - 6648/10^7 with every residual one child).  The compressed h = 28
+# σ = 1 - 7002/10^7 with every residual one child).  The compressed h = 28
 # network above (σ = 1 - 728/10^9) and the side-wire motifs remain as
 # runnable or checkable instances.
 const PAPER_NETWORK = PairedCubeCounts()
@@ -221,11 +221,11 @@ paper_layer_ctx(d::Int, p::Int) = LayerCtx(PAPER_NETWORK, d, p)
 # The paired-cube network makes every residual one child, so a path meets
 # many wide children and this guard does not apply; the layer's constants
 # are that construction's semantic guard (completed children have bounded
-# exact coefficients), C_1 = 1 and C_0 < 2^39206 (PR #163's certificate
-# value has 39200 bits; the bound is kept from PR #152's).  They only place
+# exact coefficients), C_1 = 1 and C_0 ≤ 2^210000 (PR #193's finite bridge;
+# the earlier 2^39206 bound does not cover its source controls).  They only place
 # the cutoff.
 const GUARD_C1 = 1 // 1
-const GUARD_C0 = big(2)^39206
+const GUARD_C0 = big(2)^210000
 function guard_c0(c::Union{MotifCounts,CompressedCounts})
     q, E = path_bounds(c)
     M = mpow_rho_floor(c.m)

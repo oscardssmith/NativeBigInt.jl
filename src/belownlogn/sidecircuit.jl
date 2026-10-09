@@ -542,14 +542,13 @@ end
 # Its scalars lie on a dyadic grid times 3^-K, so the closed form has no
 # runnable instance here.
 #
-# The child list is PR #196's (open; PR #168's annealed modules, fused
-# outputs, compensated late-read handoffs and terminal-sink side roots, with
-# a face-diagonal local circuit;
-# research/paired-cube-diagonal-local-168/certificate.json):
-# R = 10523 physical auxiliary roles,
-# every child of width ≤ 20, no gauge corrections.  Its semantic guard C_0
-# has 39200 bits.  (The p = 11 producer word with PR #124's birth-cut reuse alone
-# reaches R = 17483 and 1 - 5137/10^7.)
+# The child list is PR #193's (open; PR #184's source-assisted complex word
+# rebuilt on PR #168 v4 modules, with donor pairs chosen to avoid parity
+# erasure; research/source-assisted-v4/certificate.json):
+# R = 9412 physical auxiliary roles,
+# every child of width ≤ 20, no gauge corrections.  Its finite bridge
+# certifies the semantic guard C_0 ≤ 2^210000.  (The p = 11 producer word
+# with PR #124's birth-cut reuse alone reaches R = 17483 and 1 - 5137/10^7.)
 struct PairedCubeCounts
     m::Int
     v::Int
@@ -562,11 +561,11 @@ end
 function PairedCubeCounts()
     # |O(2n, 2)| = 2^(2n-1) |Sp(2n-2, 2)|, |Sp(2k, 2)| = 2^(k^2) ∏ (2^(2i) - 1)
     G = big(2)^65 * big(2)^(32^2) * prod(big(2)^(2i) - 1 for i in 1:32)
-    ch = Dict(1 => 93600, 2 => 42555, 3 => 29427, 4 => 10830, 5 => 7044, 6 => 4407,
-              7 => 2559, 8 => 3675, 9 => 1323, 10 => 2589, 11 => 987, 12 => 3555,
-              13 => 642, 14 => 2142, 15 => 3255, 16 => 330, 17 => 132, 18 => 7788,
-              19 => 5829, 20 => 561)
-    v, R = 1320, 10523
+    ch = Dict(1 => 87534, 2 => 39834, 3 => 29769, 4 => 12627, 5 => 5850, 6 => 4815,
+              7 => 2118, 8 => 4593, 9 => 1287, 10 => 2790, 11 => 1062, 12 => 3591,
+              13 => 381, 14 => 2226, 15 => 5637, 16 => 264, 17 => 243, 18 => 7959,
+              19 => 501, 20 => 66)
+    v, R = 1320, 9412
     PairedCubeCounts(66, v, R, 2v + R, G, G * (2v + R), ch)
 end
 # per-vertex rank mass and deficit: W0 m - s = 2v - 3ℓ, ℓ = h(h - 2) = 440
