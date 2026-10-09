@@ -542,12 +542,11 @@ end
 # Its scalars lie on a dyadic grid times 3^-K, so the closed form has no
 # runnable instance here.
 #
-# The child list is PR #163's (open; eumemic's #161 word: merged complex
-# outputs on searched pair modules, physical gate frames and compensated
-# late-read handoffs, with same-singleton broadcast fusion; certificate
-# research/paired-cube-balanced-161): R = 13041 auxiliary roles, every child
-# of width ≤ 20, no gauge corrections.  Its semantic guard C_0 has 39200
-# bits.  (The p = 11 producer word with PR #124's birth-cut reuse alone
+# The child list is PR #168's (open; annealed modules, fused outputs,
+# compensated late-read handoffs and 42 terminal-sink side roots per vertex;
+# certificates/paired-cube-network.json): R = 11254 physical auxiliary roles,
+# every child of width ≤ 20, no gauge corrections.  Its semantic guard C_0
+# has 39200 bits.  (The p = 11 producer word with PR #124's birth-cut reuse alone
 # reaches R = 17483 and 1 - 5137/10^7.)
 struct PairedCubeCounts
     m::Int
@@ -561,11 +560,11 @@ end
 function PairedCubeCounts()
     # |O(2n, 2)| = 2^(2n-1) |Sp(2n-2, 2)|, |Sp(2k, 2)| = 2^(k^2) ∏ (2^(2i) - 1)
     G = big(2)^65 * big(2)^(32^2) * prod(big(2)^(2i) - 1 for i in 1:32)
-    ch = Dict(1 => 84123, 2 => 45735, 3 => 27072, 4 => 9813, 5 => 11076, 6 => 5901,
-              7 => 4464, 8 => 3951, 9 => 2304, 10 => 2433, 11 => 1332, 12 => 1584,
-              13 => 2490, 14 => 2088, 15 => 3189, 16 => 2781, 17 => 1650, 18 => 7920,
-              19 => 3186, 20 => 6006)
-    v, R = 1320, 13041
+    ch = Dict(1 => 88317, 2 => 44565, 3 => 30003, 4 => 10086, 5 => 6114, 6 => 5595,
+              7 => 2892, 8 => 3516, 9 => 1368, 10 => 2076, 11 => 1155, 12 => 3486,
+              13 => 840, 14 => 2442, 15 => 2322, 16 => 507, 17 => 396, 18 => 7794,
+              19 => 4851, 20 => 4026)
+    v, R = 1320, 11254
     PairedCubeCounts(66, v, R, 2v + R, G, G * (2v + R), ch)
 end
 # per-vertex rank mass and deficit: W0 m - s = 2v - 3ℓ, ℓ = h(h - 2) = 440

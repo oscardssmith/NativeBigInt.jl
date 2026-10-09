@@ -85,19 +85,18 @@ end
 # coefficient, so the layer costs O(d^λ') for any λ' > max(σ, σ + β(1-σ)),
 # where σ is the time exponent of the paired-cube complex recursion with
 # every residual one child (sidecircuit.jl, PairedCubeCounts): per vertex
-# W_0 = 15681 roles and children n_r of width r ≤ 20 < m = 66, so
-#   Ξ(σ) = Σ_r (n_r/W_0) (r/m)^σ < 1   at σ = 1 - 5942/10^7
-# (certified in the tests; PR #163's own certificate has
-# 1 - 297370240363723/(5·10^17)).  The total is O(n / (log n)^κ) for κ below every
+# W_0 = 13894 roles and children n_r of width r ≤ 20 < m = 66, so
+#   Ξ(σ) = Σ_r (n_r/W_0) (r/m)^σ < 1   at σ = 1 - 6487/10^7
+# (certified in the tests; PR #168's own certificate has 1 - 1298667/(2·10^9)).  The total is O(n / (log n)^κ) for κ below every
 # margin; the strict gap absorbs the fixed powers of log p.  Side
 # conditions: ε C_1 < 1 (guard, so Δ = o(p)) and 1 - 2ε > 0 (the prime
 # intervals and α²θ ≥ 1, i.e. b ≳ 32 d²).  The cutoff is placed by the
 # guard C_0 d ≤ p, near log2 b = 71280.
 const LOGRAM_EPS = 9 // 20
-const LOGRAM_SIGMA = 1 - 5942 // 10^7
-const LOGRAM_LAMBDA = 1 - 5939 // 10^7
-const LOGRAM_LAMBDA_P = 1 - 5936 // 10^7
-const LOGRAM_KAPPA = 2671 // 10^7
+const LOGRAM_SIGMA = 1 - 6487 // 10^7
+const LOGRAM_LAMBDA = 1 - 6484 // 10^7
+const LOGRAM_LAMBDA_P = 1 - 6480 // 10^7
+const LOGRAM_KAPPA = 2915 // 10^7
 
 # d = ⌊b^ε⌋ with ε = 9/20: the integer 20th root of b^9 by Newton's method
 # from above (exact; the paper's binary search is too slow at the cutoff).
