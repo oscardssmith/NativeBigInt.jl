@@ -536,25 +536,19 @@ end
 # bank of R = 18473 roles per vertex is shared by the three stages through
 # orthogonal h-blocks of the m = 3h = 66 address space.  Invocation vertices
 # run over G = O(66, 2), so W = |G| (2v + R).  Only the per-vertex child list
-# enters the moment: local internal and data children of width ≤ 20, 2v final
-# rank-two complements, and gauge corrections of width 54.  The deficit per
-# data pair is 2 - 9/(p - 2) (copied-center loss h(h - 2) per word), so
-# p = 11 also maximizes the complex saving alone (p = 12: 1 - 4853/10^7,
-# p = 10: ≈ 1 - 4.80·10^-4).  Its scalars lie on a dyadic grid times 3^-K,
-# so the closed form has no runnable instance here.
+# enters the moment.  The deficit per data pair is 2 - 9/(p - 2)
+# (copied-center loss h(h - 2) per word), so p = 11 also maximizes the
+# complex saving alone (p = 12: 1 - 4853/10^7, p = 10: ≈ 1 - 4.80·10^-4).
+# Its scalars lie on a dyadic grid times 3^-K, so the closed form has no
+# runnable instance here.
 #
-# The instance is the producer's own (unchanged modules, compiler and gauge
-# selection; a maximum carrier matching, 3472 links like the frozen one)
-# composed with compensated birth-cut reuse (jamesyc's operation, PR #124):
-# 990 auxiliary roles whose last gate lies in the first center phase, final
-# frame E, are reborn as gauged roles B with birth frame σ_B ⊇ E.  B's
-# existing negative old-value readout cancels the donor's actual value, the
-# virtual program and every response D_B are unchanged, and E ⊆ σ_B is one
-# child of rank dim σ_B - dim E for any nested subspaces (the general
-# Clifford-frame lemma), so each merge replaces the donor's exits (h - e)×3
-# and B's gauge child 3 dim σ_B by (dim σ_B - e)×3 with one role fewer:
-# R 18473 → 17483, deficit unchanged.  No scalar coefficient, denominator or
-# mixer operation is added, so the semantic guard's inputs only shrink.
+# The child list is PR #163's (open; eumemic's #161 word: merged complex
+# outputs on searched pair modules, physical gate frames and compensated
+# late-read handoffs, with same-singleton broadcast fusion; certificate
+# research/paired-cube-balanced-161): R = 13041 auxiliary roles, every child
+# of width ≤ 20, no gauge corrections.  Its semantic guard C_0 has 39200
+# bits.  (The p = 11 producer word with PR #124's birth-cut reuse alone
+# reaches R = 17483 and 1 - 5137/10^7.)
 struct PairedCubeCounts
     m::Int
     v::Int
@@ -567,11 +561,11 @@ end
 function PairedCubeCounts()
     # |O(2n, 2)| = 2^(2n-1) |Sp(2n-2, 2)|, |Sp(2k, 2)| = 2^(k^2) ∏ (2^(2i) - 1)
     G = big(2)^65 * big(2)^(32^2) * prod(big(2)^(2i) - 1 for i in 1:32)
-    ch = Dict(1 => 59343, 2 => 58044, 3 => 23676, 4 => 20757, 5 => 17121, 6 => 5553,
-              7 => 3810, 8 => 5208, 9 => 2844, 10 => 3030, 11 => 999, 12 => 4476,
-              13 => 2202, 14 => 6297, 15 => 3057, 16 => 2772, 17 => 9318, 18 => 7920,
-              19 => 1980, 20 => 66, 54 => 2640)
-    v, R = 1320, 17483
+    ch = Dict(1 => 84123, 2 => 45735, 3 => 27072, 4 => 9813, 5 => 11076, 6 => 5901,
+              7 => 4464, 8 => 3951, 9 => 2304, 10 => 2433, 11 => 1332, 12 => 1584,
+              13 => 2490, 14 => 2088, 15 => 3189, 16 => 2781, 17 => 1650, 18 => 7920,
+              19 => 3186, 20 => 6006)
+    v, R = 1320, 13041
     PairedCubeCounts(66, v, R, 2v + R, G, G * (2v + R), ch)
 end
 # per-vertex rank mass and deficit: W0 m - s = 2v - 3ℓ, ℓ = h(h - 2) = 440
