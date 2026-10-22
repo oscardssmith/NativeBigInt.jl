@@ -55,24 +55,26 @@ cover:
 - **`src/belownlogn/`** is the preprint algorithm "Integer multiplication
   below n log n" (OpenAI, 2026-09-23), on this branch re-parametrized for
   Fürer's log-RAM (unit cost on O(log n)-bit words; arXiv 1402.1811), where
-  it gives O(n/(log n)^κ), κ = 326/10⁹: tape-only machinery (bit network,
-  chunk width K, row reservation q₀) is dropped, the compressed h = 28
-  complex network (`sidecircuit.jl`, an exact port of the PR #3/#7
-  producers, R = 93838) is used alone with whole-residual children on
-  large-rank edges, the Gaussian maps are batched-23's chirped
-  correlations (`resampling.jl`), ε = 9/20, and the exponent certificate
-  (`LOGRAM_*` in assembly.jl) is checked exactly in tests. It is exact at
-  every size; `mul!` dispatches to it where all explicit size hypotheses
-  hold (`size_hypotheses_ok`, exact integer arithmetic; the guard is
-  path-wise, C₀ = 17632, C₁ = 6/5, and α²θ ≥ 1 binds at n ≥ 2^(2^50) bits,
-  so nothing representable reaches it), and it
-  is 10⁴–10⁵× slower than the fp NTT at every size. It is the one engine
-  here that exists for correctness and faithfulness, not benchmarks; do not
+  it gives O(n/(log n)^κ) and the paper's tape-only machinery is dropped.
+  Where the current state is documented (don't copy numbers from there
+  into this file):
+  - the log-RAM cost rows, side conditions and exponent certificate
+    (`LOGRAM_*`, checked exactly in tests) and the size cutoff
+    (`size_hypotheses_ok`): the header comments of `assembly.jl`;
+  - which complex network the layer uses (`PAPER_NETWORK`), the
+    whole-residual child rule and the dependency-depth guard: `layers.jl`;
+    the network constructions themselves: `sidecircuit.jl` / `motifs.jl`;
+  - the Gaussian expansion and compression maps: `resampling.jl` /
+    `phasecell.jl`.
+
+  It is exact at every size; `mul!` dispatches to it only where
+  `size_hypotheses_ok` holds, which no representable input reaches, and it
+  is orders of magnitude slower than the fp NTT. It is the one engine here
+  that exists for correctness and faithfulness, not benchmarks; do not
   "tune" it into something else, and keep its tests (`test_belownlogn.jl`)
-  exact against rational/BigFloat references. Include order inside the
-  submodule is the dependency order: fixedwidth → f2 → motifs → sidecircuit
-  → layers → synthetic → resampling → assembly. `bench/bench_belownlogn.jl`
-  times it.
+  exact against rational/BigFloat references. Include order in
+  `src/belownlogn/belownlogn.jl` is the dependency order.
+  `bench/bench_belownlogn.jl` times it.
 - `ext/NativeBigIntRandomExt.jl` is a weak-dependency extension (loaded when
   `Random` is available) providing `rand` over `NBig` ranges.
 
