@@ -164,7 +164,9 @@ history.)
   through the CRT addresses y_i = μ_i t mod a_i, and
   A∗B = √S·U*((UA) ⊙ (UB)) with U = ⊗(U_{a_i} ⊕ I);
 - each U_a (Lemma 5.2): a Bluestein chirp V whose compression to the fiber
-  is sin ϕ·U_a, J rounds of amplitude amplification making it exact, and
+  is sin ϕ·U_a, J rounds of amplitude amplification making it exact (the
+  paper fixes J = 64 from |λ_ξ| ≤ 40; each axis here takes the least J with
+  max|z_ξ| < ½, 2–4 in practice), and
   (D₁ ⊕ I)B*(D₂ ⊕ I)B(D₃ ⊕ I) = U_a ⊕ I restoring the 2r − a coordinates
   borrowed from the other seven of eight fiber batches;
 - each pair layer is three Walsh rounds with per-pair phases after a routing
@@ -220,8 +222,8 @@ O(n/(log n)^κ) word operations with **κ = 2747/10⁴** (< 1 − θ), against
 n ≥ 2^(2^1042) bits. The paper's own axis layout needs ⌊k/l⌋ ≥ 4
 (k ≥ 1040); below it, `Params` uses smaller prime fields and blocks, and
 the Walsh layers are butterflies. Without the template the pipeline is an
-exact Θ(n) multiplier, and it runs at practical sizes, very slowly: J = 64
-gives 258 Bluestein passes per axis, batch and transform.
+exact Θ(n) multiplier, and it runs at practical sizes, slowly: 2(2J+1)
+Bluestein passes per axis, batch and transform (258 at the paper's J = 64).
 `SqrtLog.mul_sqrtlog(x, y; l, blocksize, J)` runs it directly.
 
 ## Benchmarks

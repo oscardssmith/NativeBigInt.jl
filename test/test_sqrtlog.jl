@@ -75,16 +75,19 @@ end
             r = 1 << SL.lg2ceil(2a - 1)
             @test maximum(abs, SL.bluestein_multipliers(a, r)) <= 40
         end
+        # the default J per axis: the least with max|z| < 1/2, far below 64
+        Js = Dict(a => SL.min_rounds(a) for a in (2, 3, 5, 7, 8, 13, 31, 61, 127, 251))
+        @test all(1 <= J <= 4 for J in values(Js))
+        for a in (31, 61)
+            @test SL.ShortDFT(a, Js[a]; prec=256).maxz < 0.5
+            Js[a] > 1 && @test_throws ArgumentError SL.ShortDFT(a, Js[a] - 1; prec=256)
+        end
     end
     # the three-round decomposition M = H Dout H Dmid H Din (below)
 end
 
-# Parameters with the least valid J on every axis (short tests).
-function quick_params(n; kw...)
-    prm = SL.Params(n; kw...)
-    J = maximum(SL.min_rounds(ax.a) for ax in prm.axes)
-    return SL.Params(n; J, kw...)
-end
+# Parameters at the default (least valid J per axis).
+quick_params(n; kw...) = SL.Params(n; kw...)
 
 # Exact U = ⊗(U_a ⊕ I) on the N-point array.
 function U_ref(x::Vector{Complex{BigFloat}}, prm)
@@ -138,16 +141,15 @@ end
     for nbits in (1, 7, 64, 200, 700)
         x = big(rand(rng, 1:typemax(Int))) % (big(2)^nbits) + 1
         y = big(2)^nbits - 1 - (x % big(2)^(nbits - 1))
-        prm = quick_params(nbits)
-        z = SL.mul_sqrtlog(NBig(x), NBig(y); J=prm.J)
-        @test BigInt(z) == x * y
+        @test BigInt(SL.mul_sqrtlog(NBig(x), NBig(y))) == x * y
     end
     # several blocks, a power-of-two remainder axis
     x = big(3)^150; y = big(7)^100 + 1
     n = max(ndigits(x, base=2), ndigits(y, base=2))
-    prm = quick_params(n; l=3, blocksize=2)
-    @test length(prm.blocks) >= 2
-    @test BigInt(SL.mul_sqrtlog(NBig(x), NBig(y); l=3, blocksize=2, J=prm.J)) == x * y
+    @test length(quick_params(n; l=3, blocksize=2).blocks) >= 2
+    @test BigInt(SL.mul_sqrtlog(NBig(x), NBig(y); l=3, blocksize=2)) == x * y
+    # the paper's uniform J = 64 on a small product
+    @test BigInt(SL.mul_sqrtlog(NBig(big(12345)), NBig(big(6789)); J=64)) == 12345 * 6789
 end
 
 @testset "labels and rectangles (Fourier paper, Section 5.2)" begin

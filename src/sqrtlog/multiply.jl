@@ -52,7 +52,7 @@ end
 function compile_blocks(prm::Params)
     sds = Dict{Int,ShortDFT}()
     for ax in prm.axes
-        haskey(sds, ax.a) || (sds[ax.a] = ShortDFT(ax.a, prm.J))
+        haskey(sds, ax.a) || (sds[ax.a] = ShortDFT(ax.a, something(prm.J, min_rounds(ax.a))))
     end
     blocks = [compile_block(prm, blk, sds) for blk in prm.blocks]
     return blocks, sds

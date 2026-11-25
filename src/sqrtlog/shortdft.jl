@@ -20,8 +20,9 @@
 #     borrowed values exactly.
 #
 # The paper proves |λ_ξ| ≤ 40 for every a, ξ and takes J = 64, ϕ = π/258, so
-# |z_ξ| < 1/2.  Smaller J is equally exact whenever max |z_ξ| < 1/2 at the
-# given a; `min_rounds` finds the least such J (used to keep tests short).
+# |z_ξ| < 1/2 uniformly.  Smaller J is equally exact whenever max |z_ξ| < 1/2
+# at the given a; `min_rounds` finds the least such J (at most 64), which is
+# the default per axis (measured |λ_ξ| is a few units, so J is 2–4).
 #
 # The circuit is a list of local operations on coordinates 0 .. 2r-1: phase
 # diagonals, relabelings (the radix-2 bit reversal), and pair layers.  A pair

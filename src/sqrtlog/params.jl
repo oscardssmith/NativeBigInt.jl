@@ -43,7 +43,7 @@ struct Params
     axes::Vector{Axis}
     blocks::Vector{UnitRange{Int}}   # consecutive axis ranges
     S::Int                       # ∏ a_i, the cyclic convolution length
-    J::Int                       # amplitude-amplification rounds (Lemma 5.2: 64)
+    J::Union{Nothing,Int}        # amplitude-amplification rounds; nothing: least valid per axis
     paper_choice::Bool
 end
 
@@ -120,13 +120,14 @@ end
 
 Parameters for n-bit operands.  `l` fixes the prime field width, `blocksize`
 the number of axes per block (otherwise the paper's 4–7 grouping), and `J`
-the number of amplitude-amplification rounds (Lemma 5.2 uses J = 64; smaller
-J is valid whenever every |z_ξ| < 1/2, see `ShortDFT`).
+the number of amplitude-amplification rounds on every axis.  By default each
+axis takes the least J with max|z_ξ| < 1/2 (`min_rounds`), which is exact for
+the same reason; Lemma 5.2 fixes J = 64 because |λ_ξ| ≤ 40 for every a.
 """
 function Params(n::Int; l::Union{Nothing,Int}=nothing, blocksize::Union{Nothing,Int}=nothing,
-                 J::Int=64)
+                 J::Union{Nothing,Int}=nothing)
     n >= 1 || throw(ArgumentError("n must be positive"))
-    J >= 1 || throw(ArgumentError("J must be positive"))
+    J === nothing || J >= 1 || throw(ArgumentError("J must be positive"))
     b = max(lg2ceil(n), 1)
     h = cld(n, b)
     k = max(lg2ceil(4h), 6)
