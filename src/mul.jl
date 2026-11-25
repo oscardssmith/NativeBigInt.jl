@@ -31,32 +31,17 @@ const MUL_FPNTT_MIN = 64         # smaller operand at least this many limbs
 const MUL_FPNTT_THRESHOLD = 124  # average operand at least this many limbs
 const SQR_FPNTT_THRESHOLD = 160  # operand at least this many limbs
 # fp NTT → O(n / (log n)^κ) multiplication in Fürer's log-RAM
-# (src/belownlogn/): the OpenAI preprint's algorithm with everything that
-# only moves address bits along a tape dropped (no chunk width K, no bit
-# network, no compact controls or row reservation), the paired-cube complex
-# network with every residual one child, the phase-cell Gaussian inverse,
-# ε = 99/100 and κ = 6924/10^7; see the LOGRAM_* parameters in
-# assembly.jl.  The bound holds once the construction's explicit size
-# hypotheses do, and the established multiplier is used below that: the
-# dispatch rule is BelowNLogN.size_hypotheses_ok(b), b = ⌈log2 n⌉, a
-# threshold log2 b ≥ 2.1·10^7 above which every hypothesis (guard, error
-# chain, phase-cell inverse, prime intervals, role-split rows) is certified
-# in the tests.  The guard binds: C_0 d ≤ p with C_0 ≤ 2^210000.  No
-# representable operand reaches it.
-# BelowNLogN.mul_belownlogn runs the same algorithm at any size (it
-# re-derives p from the paper's error bound instead of assuming n is large).
-# mul! now dispatches to SqrtLog instead (O(n/(log n)^κ), κ = 2747/10^4,
-# from n ≥ 2^(2^1042)), whose cutoff is lower; SqrtLog.mul_sqrtlog runs it
-# at any size.
+# (src/sqrtlog/, κ = 2747/10^4): the tape paper's multiplier with its Walsh
+# layers by the Fourier paper's template recursion.  The bound holds once the
+# template engages, SqrtLog.size_hypotheses_ok(b) with b = ⌈log2 n⌉, i.e.
+# log2 b ≥ 1042.3; no representable operand reaches it.
+# SqrtLog.mul_sqrtlog runs the same algorithm at any size.
 
 # b = ⌈log2(bits)⌉ for an m-limb top-normalized operand, taking bits = 64m
 # as the paper's machine reads the whole input string; m ≥ 1.
-@inline belownlogn_b(m::Integer) = 6 + Base.top_set_bit(m - 1)
+@inline sqrtlog_b(m::Integer) = 6 + Base.top_set_bit(m - 1)
 # the cutoff predicate for inputs of 64m bits
-above_belownlogn_cutoff(m::Integer) = BelowNLogN.size_hypotheses_ok(belownlogn_b(m))
-# Above both: the logarithmic-exponent-1/2 construction (src/sqrtlog/), whose
-# template engages from n ≈ 2^(2^1042) bits, below the cutoff above.
-above_sqrtlog_cutoff(m::Integer) = SqrtLog.size_hypotheses_ok(belownlogn_b(m))
+above_sqrtlog_cutoff(m::Integer) = SqrtLog.size_hypotheses_ok(sqrtlog_b(m))
 
 # Value comparison of la-limb a vs lb-limb b (la >= lb): strip a's zero top
 # limbs (split halves are zero-padded, cmp_limbs trusts lengths) and delegate.

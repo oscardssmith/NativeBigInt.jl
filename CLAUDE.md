@@ -52,44 +52,29 @@ cover:
   and the single-prime fp pipeline were removed once the two-prime fp NTT
   beat them everywhere — git history has them; don't reintroduce variants
   without benchmark cause.
-- **`src/belownlogn/`** is the preprint algorithm "Integer multiplication
-  below n log n" (OpenAI, 2026-09-23), on this branch re-parametrized for
-  Fürer's log-RAM (unit cost on O(log n)-bit words; arXiv 1402.1811), where
-  it gives O(n/(log n)^κ) and the paper's tape-only machinery is dropped.
-  Where the current state is documented (don't copy numbers from there
-  into this file):
-  - the log-RAM cost rows, side conditions and exponent certificate
-    (`LOGRAM_*`, checked exactly in tests) and the size cutoff
-    (`size_hypotheses_ok`): the header comments of `assembly.jl`;
-  - which complex network the layer uses (`PAPER_NETWORK`), the
-    whole-residual child rule and the dependency-depth guard: `layers.jl`;
-    the network constructions themselves: `sidecircuit.jl` / `motifs.jl`;
-  - the Gaussian expansion and compression maps: `resampling.jl` /
-    `phasecell.jl`.
-
-  It is exact at every size; `mul!` dispatches to it only where
-  `size_hypotheses_ok` holds, which no representable input reaches, and it
-  is orders of magnitude slower than the fp NTT. It is the one engine here
-  that exists for correctness and faithfulness, not benchmarks; do not
-  "tune" it into something else, and keep its tests (`test_belownlogn.jl`)
-  exact against rational/BigFloat references. Include order in
-  `src/belownlogn/belownlogn.jl` is the dependency order.
-  `bench/bench_belownlogn.jl` times it.
 - **`src/sqrtlog/`** is the November 2026 OpenAI pair "The logarithmic
   exponent of integer multiplication on tapes" (Section 5) and "… of finite
-  Fourier transforms" (Sections 4–5), on the same log-RAM; `mul!` now
-  dispatches to it (`above_sqrtlog_cutoff`) instead of `src/belownlogn/`.
-  Where the current state is documented:
+  Fourier transforms" (Sections 4–5), on Fürer's log-RAM (unit cost on
+  O(log n)-bit words; arXiv 1402.1811), where it gives O(n/(log n)^κ) and
+  the tape-only machinery becomes gathers. Where the current state is
+  documented (don't copy numbers from there into this file):
   - the call bound, the certified template and exponent (`SQRTLOG_*`) and
-    the cutoff (`size_hypotheses_ok`): `certificate.jl`;
+    the size cutoff (`size_hypotheses_ok`): `certificate.jl`;
   - the multiplier and Lemma 5.2's short transforms: `multiply.jl`,
     `shortdft.jl`, `layers.jl`; the Walsh template and its recursion:
     `predictor.jl`, `walsh.jl`, `walsh_layer.jl` (labels in `labels.jl`).
 
-  Same rules as `src/belownlogn/`: exact at every size, tests exact against
-  rational/BigFloat references, not tuned for speed. Below the paper's
-  sizes `Params` falls back to smaller axes (`paper_choice = false`), and
-  `Recursion` miniatures exercise the template recursion in tests.
+  It is exact at every size; `mul!` dispatches to it only where
+  `size_hypotheses_ok` holds (`above_sqrtlog_cutoff`), which no
+  representable input reaches, and it is orders of magnitude slower than the
+  fp NTT. It is the one engine here that exists for correctness and
+  faithfulness, not benchmarks; do not "tune" it into something else, and
+  keep its tests (`test_sqrtlog.jl`) exact against rational/BigFloat
+  references. Below the paper's sizes `Params` falls back to smaller axes
+  (`paper_choice = false`), and `Recursion` miniatures exercise the template
+  recursion in tests. Include order in `src/sqrtlog/sqrtlog.jl` is the
+  dependency order. It replaced `src/belownlogn/` (the September 23
+  preprint "Integer multiplication below n log n"); git history has it.
 - `ext/NativeBigIntRandomExt.jl` is a weak-dependency extension (loaded when
   `Random` is available) providing `rand` over `NBig` ranges.
 

@@ -1,6 +1,43 @@
 # Tests for src/sqrtlog/: integer multiplication with logarithmic exponent 1/2.
 using NativeBigInt, Test, Random
 const SL = NativeBigInt.SqrtLog
+using .SL: FW, GC, tobig, mul_wide, mul_trunc, trunc_shr, round_shr, magbits, fits, resize, mul_i, mul_ipow
+
+@testset "fixed-width Gaussian dyadics" begin
+    rng = MersenneTwister(1)
+    for L in (1, 2, 3, 5)
+        W = FW{L}
+        rb(bits) = (x = rand(rng, big(0):(big(2)^bits-1)); rand(rng, Bool) ? -x : x)
+        for _ in 1:100
+            a = rb(64L - 2); b = rb(64L - 2)
+            A, B = W(a), W(b)
+            @test BigInt(A) == a && BigInt(B) == b
+            @test BigInt(A + B) == a + b
+            @test BigInt(A - B) == a - b
+            @test BigInt(-A) == -a
+            k = rand(rng, 0:64L-1)
+            @test BigInt(A >> k) == a >> k
+            @test BigInt(trunc_shr(A, k)) == div(a, big(2)^k)
+            @test k == 0 || BigInt(round_shr(A, k)) == fld(a + big(2)^k ÷ 2, big(2)^k)
+            s = rand(rng, 0:30)
+            @test BigInt(W(a >> s) << s) == (a >> s) << s
+            @test cmp(A, B) == cmp(a, b)
+            @test BigInt(mul_wide(FW{2L + 1}, A, B)) == a * b
+            @test magbits(A) == (a == 0 ? 0 : ndigits(abs(a), base=2))
+            @test fits(A, 64L - 1)
+            @test BigInt(resize(FW{L + 2}, A)) == a
+        end
+        p = 64L - 40
+        for _ in 1:30
+            za = GC{L}(rb(p), rb(p)); zb = GC{L}(rb(p), rb(p))
+            (ar, ai) = tobig(za); (br, bi) = tobig(zb)
+            w = mul_trunc(za, zb, p, GC{2L + 1})
+            @test tobig(w) == (div(ar * br - ai * bi, big(2)^p), div(ar * bi + ai * br, big(2)^p))
+            @test tobig(mul_i(za)) == (-ai, ar)
+            @test tobig(mul_ipow(za, 3)) == (ai, -ar)
+        end
+    end
+end
 
 # Exact unitary DFT of length a (U_a = a^{-1/2} e(jh/a)) on the first a entries.
 function dft_ref(x::Vector{Complex{BigFloat}}, a::Int)
@@ -240,6 +277,11 @@ end
     @test !SL.size_hypotheses_ok(typemax(Int))
     @test SL.size_hypotheses_ok(big(2)^1100)
     @test !SL.size_hypotheses_ok(big(2)^1000)
+    # b = ⌈log2(64m)⌉ for the m-limb input string, any Integer m
+    @test NativeBigInt.sqrtlog_b(1) == 6
+    @test NativeBigInt.sqrtlog_b(2^20) == 26
+    @test NativeBigInt.sqrtlog_b(2^20 + 1) == 27
+    @test NativeBigInt.sqrtlog_b(big(2)^1000 + 1) == 1007
     for m in (1, 64, 2^40, typemax(Int), big(2)^100000)
         @test !NativeBigInt.above_sqrtlog_cutoff(m)
     end

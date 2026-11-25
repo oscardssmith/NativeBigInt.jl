@@ -1,14 +1,11 @@
-# Exact Gaussian-dyadic arithmetic for the sub-n-log-n multiplier.
+# Fixed-point Gaussian dyadics for the multiplier's records.
 #
-# Every numerical value in the construction is a Gaussian dyadic
-# 2^-p (a + b i) with integer numerators a, b (paper, Section 2: "fixed-width
-# signed fixed-point binary addition, subtraction, sign change, and
-# multiplication or division by a fixed power of two are streaming operations
-# of linear bit cost, provided enough integer and fractional guard bits have
-# been allocated for exact results").  FW{L} is that fixed-width signed word:
-# L limbs of two's complement, little-endian, as an immutable tuple so that
-# arrays of coefficients are flat and the arithmetic allocates nothing.  The
-# width L is chosen per call from p and the guard analysis of the caller.
+# Every record is a Gaussian dyadic 2^-p (a + b i) with integer numerators
+# a, b (the tape paper's complex fixed-point format).  FW{L} is the
+# fixed-width signed word: L limbs of two's complement, little-endian, as an
+# immutable tuple so that arrays of records are flat and the arithmetic
+# allocates nothing.  The width L comes from the precision and the integer
+# bits the error chain needs (multiply.jl).
 
 struct FW{L}
     limbs::NTuple{L,UInt64}

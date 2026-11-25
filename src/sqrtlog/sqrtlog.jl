@@ -7,8 +7,8 @@
 module SqrtLog
 
 using ..NativeBigInt: Limb, NBig, nbig_from_limbs
-using ..BelowNLogN: FW, GC, resize, trunc_shr, round_shr, mul_trunc, mul_wide
 
+include("fixedwidth.jl")
 include("params.jl")
 include("shortdft.jl")
 include("layers.jl")
