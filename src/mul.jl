@@ -45,12 +45,18 @@ const SQR_FPNTT_THRESHOLD = 160  # operand at least this many limbs
 # representable operand reaches it.
 # BelowNLogN.mul_belownlogn runs the same algorithm at any size (it
 # re-derives p from the paper's error bound instead of assuming n is large).
+# mul! now dispatches to SqrtLog instead (O(n/(log n)^κ), κ = 2747/10^4,
+# from n ≥ 2^(2^1042)), whose cutoff is lower; SqrtLog.mul_sqrtlog runs it
+# at any size.
 
 # b = ⌈log2(bits)⌉ for an m-limb top-normalized operand, taking bits = 64m
 # as the paper's machine reads the whole input string; m ≥ 1.
 @inline belownlogn_b(m::Integer) = 6 + Base.top_set_bit(m - 1)
 # the cutoff predicate for inputs of 64m bits
 above_belownlogn_cutoff(m::Integer) = BelowNLogN.size_hypotheses_ok(belownlogn_b(m))
+# Above both: the logarithmic-exponent-1/2 construction (src/sqrtlog/), whose
+# template engages from n ≈ 2^(2^1042) bits, below the cutoff above.
+above_sqrtlog_cutoff(m::Integer) = SqrtLog.size_hypotheses_ok(belownlogn_b(m))
 
 # Value comparison of la-limb a vs lb-limb b (la >= lb): strip a's zero top
 # limbs (split halves are zero-padded, cmp_limbs trusts lengths) and delegate.
@@ -198,8 +204,8 @@ function mul!(r::Memory{Limb}, ro::Int, a::Memory{Limb}, ao::Int, m::Int,
     if n < MUL_KARATSUBA_THRESHOLD
         return mul_basecase!(r, ro, a, ao, m, b, bo, n)
     end
-    if above_belownlogn_cutoff(m)
-        return BelowNLogN.mul_limbs!(r, ro, a, ao, m, b, bo, n)
+    if above_sqrtlog_cutoff(m)
+        return SqrtLog.mul_limbs!(r, ro, a, ao, m, b, bo, n)
     end
     if n >= MUL_FPNTT_MIN && m + n >= 2MUL_FPNTT_THRESHOLD
         return mul_fpntt2!(r, ro, a, ao, m, b, bo, n)

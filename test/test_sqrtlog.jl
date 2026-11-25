@@ -113,6 +113,138 @@ end
     @test BigInt(SL.mul_sqrtlog(NBig(x), NBig(y); l=3, blocksize=2, J=prm.J)) == x * y
 end
 
+@testset "labels and rectangles (Fourier paper, Section 5.2)" begin
+    for (q, L) in ((1, 2), (2, 2), (2, 3), (4, 2))
+        lab = SL.Labels(q, L)
+        Γ(v, w) = isodd(1 + SL.hamming(v, w, q, L))
+        for v in 0:lab.nlab-1, w in 0:lab.nlab-1
+            @test SL.pairing(lab.G, lab.dv[v+1], lab.dv[w+1]) == Γ(v, w)
+        end
+        for v in 1:lab.nlab
+            @test length(lab.E[v]) == lab.D - 1
+            @test all(!SL.pairing(lab.G, e, lab.dv[v]) for e in lab.E[v])
+            for (i, e) in enumerate(lab.E[v]), (k, es) in enumerate(lab.Es[v])
+                @test SL.pairing(lab.G, e, es) == (i == k)
+            end
+        end
+        # the rectangles sum to the identity; free ones have Γ = 0
+        M = zeros(Rational{BigInt}, lab.nlab, lab.nlab)
+        for r in SL.rectangles(lab)
+            for v in r.I, w in r.J
+                M[w+1, v+1] += r.ω
+                r.free && @test !Γ(v, w)
+            end
+        end
+        @test M == [i == j ? 1 : 0 for i in 1:lab.nlab, j in 1:lab.nlab]
+    end
+end
+
+@testset "prediction and exact spectral repair (Fourier paper, Section 4)" begin
+    rng = Xoshiro(4)
+    m = 3
+    npos = 16
+    for (w, s) in ((SL.Window(0, 3), nothing), (SL.Window(1, 2), nothing), (SL.Window(1, 3), nothing))
+        prog = SL.Program(m, w; s)
+        sys = SL.DiagSystem(m, rand(rng, 0:(1 << m)-1, npos))
+        X = [[Matrix{Rational{BigInt}}(rand(rng, -9:9, npos, prog.dext)) for _ in 1:prog.R]]
+        # Lemma 4.3: b pencil stages apply P_β to every row of shift β's block
+        PX = SL.apply_P(sys, prog, X)
+        for i in 1:prog.R, ν in 1:npos
+            β = (i - 1) ÷ prog.nblk
+            p = SL.predictor_value(w, count_ones(β), count_ones(sys.k[ν] ⊻ β))
+            @test PX[1][i][ν, :] == p .* X[1][i][ν, :]
+        end
+        # the repaired program is F = ∏ Q_j on every row
+        FX = SL.run_program(sys, prog, X)
+        @test all(FX[1][i][ν, :] == (isodd(count_ones(sys.k[ν])) ? -1 : 1) .* X[1][i][ν, :]
+                  for i in 1:prog.R, ν in 1:npos)
+    end
+    # the paper's window
+    @test SL.paper_window(3) == SL.Window(-4, 7)
+end
+
+@testset "routed pencil stages and the Section 5 template" begin
+    rng = Xoshiro(5)
+    # routing through charged and free rectangles = Q_j applied directly
+    for (q, L) in ((1, 2), (2, 2))
+        lab = SL.Labels(q, L)
+        sys = SL.Sec5System(3, lab, 1)
+        prog = SL.Program(3, SL.Window(1, 2); s=0)
+        N = SL.npos(sys)
+        Y = [[Matrix{Rational{BigInt}}(rand(rng, -5:5, N, prog.dext)) for _ in 1:prog.R] for _ in 1:lab.nlab]
+        o1 = [similar(y) for y in Y]; o2 = [similar(y) for y in Y]
+        SL.pencil!(sys, o1, Y, prog)
+        SL.pencil_direct!(sys, o2, Y, prog)
+        @test o1 == o2
+    end
+    # the template computes D_2^{⊗Af} on its batch
+    for (q, L, f) in ((1, 2, 1),)
+        t = SL.Template(3, q, L, f; window=SL.Window(1, 2))
+        N = SL.npos(t.sys)
+        W = SL.batch_width(t)
+        xs = [Vector{Rational{BigInt}}(rand(rng, -5:5, N)) for _ in 1:W]
+        ref = [copy(x) for x in xs]
+        for x in ref
+            M = reshape(x, N, 1)
+            for a in 0:SL.template_axes(t)-1
+                SL.walsh_axis_direct!(M, a, f)
+            end
+        end
+        SL.template_transform!(t, xs)
+        @test xs == ref
+    end
+end
+
+@testset "selected-bit Walsh layers by the template recursion" begin
+    rng = Xoshiro(6)
+    # a miniature (m = 1, one label, window [0, 1]): A = 2, W = 8, so pieces
+    # of 4 and 8 bits engage and their 4-bit calls recurse
+    rc = SL.Recursion(1, 1, 2; window=SL.Window(0, 1))
+    @test SL.recursion_arity(rc) == 2
+    @test SL.batch_width(SL.template_for(rc, 2)) == 8
+    for (nb, bits) in ((10, collect(0:9)), (11, [0, 2, 3, 5, 6, 7, 8, 9, 10]), (9, [1, 2, 3, 4, 6]))
+        x = Vector{Rational{BigInt}}(rand(rng, -20:20, 1 << nb))
+        @test SL.walsh_selected!(copy(x), bits, rc) == SL.walsh_direct!(copy(x), bits)
+    end
+    # inside a fixed-point layer: bit-identical to the butterflies
+    L = 3
+    P = 40
+    x = [SL.GC{L}(SL.FW{L}(rand(rng, -10^6:10^6)) << 8, SL.FW{L}(rand(rng, -10^6:10^6)) << 8) for _ in 1:1 << 9]
+    s2 = SL.FW{L}(trunc(BigInt, inv(sqrt(big(2))) * big(2)^P))
+    for bits in ([0, 1, 2, 3, 4], [0, 1, 3, 4, 5, 6, 8])
+        @test SL.walsh_bits!(copy(x), bits, P, s2, SL.GC{2L + 1}, rc) ==
+              SL.walsh_bits!(copy(x), bits, P, s2, SL.GC{2L + 1})
+    end
+end
+
+@testset "exponent certificate and cutoff" begin
+    # the closed-form bound holds for an instantiated template
+    rng = Xoshiro(7)
+    t = SL.Template(3, 1, 2, 1; window=SL.Window(1, 2))
+    N = SL.npos(t.sys)
+    xs = [Vector{Rational{BigInt}}(rand(rng, -5:5, N)) for _ in 1:SL.batch_width(t)]
+    t.sys.calls[] = 0
+    SL.template_transform!(t, xs)
+    per_row = t.sys.calls[] / (t.sys.lab.nlab * t.prog.R)
+    @test per_row <= SL.call_bound(3, 0, 2; Dw=1, sR=t.prog.s // t.prog.R, prec=256)
+    # D ≤ 1 + L(q - 1)
+    for (q, L) in ((2, 2), (2, 3), (4, 2), (2, 5), (8, 2))
+        @test SL.Labels(q, L).D <= 1 + L * (q - 1)
+    end
+    # the certified template
+    @test isodd(SL.SQRTLOG_M)
+    @test SL.window_tail_ok(SL.SQRTLOG_M)
+    @test SL.certify_theta(SL.SQRTLOG_M, SL.SQRTLOG_QEXP, SL.SQRTLOG_L, SL.SQRTLOG_THETA)
+    @test SL.SQRTLOG_THETA + SL.SQRTLOG_KAPPA < 1
+    # the cutoff lies far beyond representable sizes
+    @test !SL.size_hypotheses_ok(typemax(Int))
+    @test SL.size_hypotheses_ok(big(2)^1100)
+    @test !SL.size_hypotheses_ok(big(2)^1000)
+    for m in (1, 64, 2^40, typemax(Int), big(2)^100000)
+        @test !NativeBigInt.above_sqrtlog_cutoff(m)
+    end
+end
+
 @testset "pair decomposition" begin
     setprecision(BigFloat, 256) do
         s2 = inv(sqrt(BigFloat(2)))

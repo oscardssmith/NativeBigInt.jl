@@ -234,6 +234,7 @@ struct Transform{L}
     nsteps::Int
     chunks::Vector{UnitRange{Int}}        # block ranges
     invsqrt2::FW{L}
+    rc::Any                               # Recursion for wide Walsh layers, or nothing
 end
 
 # Global layer counts: (layers with a phase, layers with a Walsh round, max
@@ -263,7 +264,7 @@ function chunk_ranges(blocks::Vector{BlockProg}, k::Int)
     return i == length(blocks) ? [1:i] : [1:i, i+1:length(blocks)]
 end
 
-function Transform{L}(prm::Params, P::Int, blocks, sds) where {L}
+function Transform{L}(prm::Params, P::Int, blocks, sds; rc=nothing) where {L}
     phases = Dict(a => AxisPhases{L}(sd, P) for (a, sd) in sds)
     idph = setprecision(BigFloat, 256) do
         Din, Dmid, Dout = pair_phases_identity()
@@ -275,7 +276,7 @@ function Transform{L}(prm::Params, P::Int, blocks, sds) where {L}
     s2 = setprecision(BigFloat, P + 64) do
         FW{L}(trunc(BigInt, inv(sqrt(BigFloat(2))) * BigFloat(2)^P))
     end
-    return Transform{L}(prm, P, blocks, sds, phases, idph, oneph, T, chunk_ranges(blocks, prm.k), s2)
+    return Transform{L}(prm, P, blocks, sds, phases, idph, oneph, T, chunk_ranges(blocks, prm.k), s2, rc)
 end
 
 # Dense phases of one block at step t (nothing when the step has none).
@@ -396,17 +397,27 @@ end
 # Normalized Walsh transform on the given address bits: exact butterflies,
 # then one scaling by 2^(-D/2) (an exact shift for even D, otherwise a
 # product with 2^(-1/2) rounded to P bits) truncated once.
-function walsh_bits!(x::Vector{GC{L}}, bits::Vector{Int}, P::Int, s2::FW{L}, L2) where {L}
+function walsh_bits!(x::Vector{GC{L}}, bits::Vector{Int}, P::Int, s2::FW{L}, L2, rc=nothing) where {L}
     D = length(bits)
     D == 0 && return x
     N = length(x)
-    for bit in bits
-        st = 1 << bit
-        @inbounds for i in 0:N-1
-            (i & st) == 0 || continue
-            u = x[i+1]; v = x[i+st+1]
-            x[i+1] = u + v
-            x[i+st+1] = u - v
+    if engages(rc, D)
+        # the template recursion on the exact numerators (integers in, integers out)
+        re = [Rational{BigInt}(BigInt(z.re)) for z in x]
+        im = [Rational{BigInt}(BigInt(z.im)) for z in x]
+        walsh_selected!(re, bits, rc); walsh_selected!(im, bits, rc)
+        @inbounds for i in 1:N
+            x[i] = GC{L}(FW{L}(numerator(re[i])), FW{L}(numerator(im[i])))
+        end
+    else
+        for bit in bits
+            st = 1 << bit
+            @inbounds for i in 0:N-1
+                (i & st) == 0 || continue
+                u = x[i+1]; v = x[i+st+1]
+                x[i+1] = u + v
+                x[i+st+1] = u - v
+            end
         end
     end
     if iseven(D)
@@ -444,7 +455,7 @@ function transform!(x::Vector{GC{L}}, tr::Transform{L}, w::Work{L}; adjoint::Boo
     for t in (adjoint ? (tr.nsteps:-1:1) : (1:tr.nsteps))
         hasperm, hasph = chunk_tables!(w, tr, t, P, L2)
         bits = walsh_bits_at(tr, t)
-        adjoint && walsh_bits!(x, bits, P, tr.invsqrt2, L2)
+        adjoint && walsh_bits!(x, bits, P, tr.invsqrt2, L2, tr.rc)
         if !adjoint && any(hasperm)
             apply_perm!(x, w, hasperm, nch, lob, lomask, false)
         end
@@ -463,7 +474,7 @@ function transform!(x::Vector{GC{L}}, tr::Transform{L}, w::Work{L}; adjoint::Boo
         if adjoint && any(hasperm)
             apply_perm!(x, w, hasperm, nch, lob, lomask, true)
         end
-        adjoint || walsh_bits!(x, bits, P, tr.invsqrt2, L2)
+        adjoint || walsh_bits!(x, bits, P, tr.invsqrt2, L2, tr.rc)
     end
     return x
 end

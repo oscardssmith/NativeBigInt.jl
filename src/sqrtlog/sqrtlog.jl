@@ -13,5 +13,11 @@ include("params.jl")
 include("shortdft.jl")
 include("layers.jl")
 include("multiply.jl")
+include("cyclotomic.jl")
+include("labels.jl")
+include("predictor.jl")
+include("walsh.jl")
+include("walsh_layer.jl")
+include("certificate.jl")
 
 end

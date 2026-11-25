@@ -9,4 +9,5 @@ using NativeBigInt, Test, Random
     include("test_mixed.jl")
     include("test_rand.jl")
     include("test_belownlogn.jl")
+    include("test_sqrtlog.jl")
 end

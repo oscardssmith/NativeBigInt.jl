@@ -78,6 +78,17 @@ Dispatch thresholds are benchmark-tuned (`bench/bench_kernels.jl`).
   decided by exact integer arithmetic over any `Integer` size.
   See "Multiplication below n log n" below.
 
+- **Multiplication with logarithmic exponent ½ (`src/sqrtlog/`), log-RAM:**
+  the OpenAI preprints *The logarithmic exponent of integer multiplication
+  on tapes* and *The logarithmic exponent of finite Fourier transforms*
+  (November 24, 2026) on a RAM: prime-length axes through the CRT map,
+  Bluestein short transforms made exact by amplitude amplification on
+  borrowed coordinates, global (permutation, phase, selected-bit Walsh)
+  layers, and the Walsh layers by the predict-and-repair template recursion.
+  **O(n / (log n)^κ) with κ = 2747/10⁴** from n ≥ 2^(2^1042), where `mul!`
+  dispatches to it (above the cutoff of the previous construction). Exact at
+  every size. See "Multiplication with logarithmic exponent ½" below.
+
 - **Division (`src/div.jl`):** multi-limb `divrem!` — Knuth Algorithm D over
   `divrem_bc!` below ~100 limbs, GMP-`dcpi1`-style divide-and-conquer
   division above (recursive 2n/n blocks over `mul!`, so it inherits
@@ -368,6 +379,83 @@ The asymptotic log-RAM saving over SS-C is a factor (log₂ n)^κ; at
 n = 2⁶⁴ that is 1 + 1.4·10⁻⁶.
 `bench/bench_belownlogn.jl` reproduces the table.
 `BelowNLogN.mul_belownlogn(x::NBig, y::NBig; d)` runs the algorithm directly.
+
+## Multiplication with logarithmic exponent ½
+
+The November 24, 2026 preprints show that one multitape machine multiplies
+in n(log n)^(1/2+o(1)) steps, and that Ω(n√log n) is necessary under
+variable-count Weak ETH; the companion proves N(log N)^(1/2+o(1)) linear
+gates are necessary and sufficient for finite abelian Fourier transforms.
+`src/sqrtlog/` implements the multiplication algorithm (tape paper,
+Section 5) with its Walsh layers from the companion's Section 5, in the same
+log-RAM model as above.
+
+**The multiplier** (`params.jl`, `shortdft.jl`, `layers.jl`, `multiply.jl`):
+
+- radix-2^b digits, b = ⌈log₂ n⌉, on N = 2^k positions; the cyclic
+  convolution runs on pairwise coprime prime axes a_i (plus one power of two)
+  through the CRT addresses y_i = μ_i t mod a_i, and
+  A∗B = √S·U*((UA) ⊙ (UB)) with U = ⊗(U_{a_i} ⊕ I);
+- each U_a (Lemma 5.2): a Bluestein chirp V whose compression to the fiber
+  is sin ϕ·U_a, J rounds of amplitude amplification making it exact, and
+  (D₁ ⊕ I)B*(D₂ ⊕ I)B(D₃ ⊕ I) = U_a ⊕ I restoring the 2r − a coordinates
+  borrowed from the other seven of eight fiber batches;
+- each pair layer is three Walsh rounds with per-pair phases after a routing
+  permutation, so a block's circuit is a sequence of (permutation, phase,
+  Walsh round on bit 0) steps; all blocks advance together and every global
+  Walsh round is H on one bit per block;
+- precision from an explicit error chain (all exact layers are unitary).
+
+**The Walsh layers** (`cyclotomic.jl`, `labels.jl`, `predictor.jl`,
+`walsh.jl`, `walsh_layer.jl`): a selected-bit layer of s bits splits into
+pieces of 2A^j bits, each run W arrays at a time through one template of
+A = 2(m + D − 1) slots whose σ calls recurse, so T(a) = O(a^θ) once
+σ/W < A^θ. The template computes F = ∏_{j≤m} Q_j, which is the Walsh
+transform up to signs and exchanging halves:
+
+- predictor P_β on shifted batches, exact for counts in [µ − B, µ + B];
+  each term C(y − u, h) is kept as a product of h affine factors (D + 1
+  terms; the paper's monomial expansion has Σ_h C(m, h));
+- L^b = P_β·I (Lemma 4.3) as b pencil stages A₀ ⊗ I + Σ_j B_j ⊗ Q_j;
+- Hermite repair (Lemma 4.4) with Vandermonde checks on powers of η in
+  Z[1/2][η], the rows packed into K[Y]/(Y^d + 1);
+- every pencil stage routed through labels [q]^L: charged rectangles apply
+  K per query, free rectangles (⟨d_v, d_w⟩ = 0) share the source and
+  destination partial transforms across all m queries.
+
+All of it is exact: tests check the Lemma 5.2 circuits (including J = 64),
+the global transform, products against `BigInt`, the rectangle
+decomposition, L^b = P_β·I, the repaired program, routed against direct
+pencil stages, the template against the direct Walsh transform, and the
+recursion (a miniature that engages) against butterflies, also inside a
+fixed-point layer.
+
+**Exponent** (`certificate.jl`). Per row of a template batch,
+σ/W ≤ 4b[2Dm·N_ch/q^L + 4(D−1)Σ_{u odd} C(L,u)(log₂ q)^u] + 8(s/R)d.
+The tests check this against the calls an instantiated template makes, and
+certify at m = 2^1024 + 1, q = 2^92, L = 19:
+
+| m | θ (σ/W < (2m)^θ) |
+|---|---|
+| 2^256 + 1 | 0.907 |
+| 2^512 + 1 | 0.805 |
+| 2^1024 + 1 | **0.7252** (certified) |
+| 2^2048 + 1 | 0.667 |
+
+A transform has O(log k) global layers, each O(N) for permutations and phases
+(two half-address tables per layer) and O(N·D^θ) for its Walsh round on
+D ≈ k/(100 log k) bits, so the multiplication takes
+O(n/(log n)^κ) word operations with **κ = 2747/10⁴** (< 1 − θ), against
+`LOGRAM_KAPPA` = 6924/10⁷ for the construction above. The exponent approaches ½ only as m → ∞.
+
+**Cutoff.** The template engages once a Walsh round has 2A bits, i.e.
+⌊⌊k/l⌋/4⌋ ≥ 2A with the paper's l = 20⌈log₂ k⌉: log₂ b ≥ 1042,
+n ≥ 2^(2^1042) bits. The paper's own axis layout needs ⌊k/l⌋ ≥ 4
+(k ≥ 1040); below it, `Params` uses smaller prime fields and blocks, and
+the Walsh layers are butterflies. Without the template the pipeline is an
+exact Θ(n) multiplier, and it runs at practical sizes, very slowly: J = 64
+gives 258 Bluestein passes per axis, batch and transform.
+`SqrtLog.mul_sqrtlog(x, y; l, blocksize, J)` runs it directly.
 
 ## Benchmarks
 

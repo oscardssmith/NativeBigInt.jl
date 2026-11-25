@@ -75,6 +75,21 @@ cover:
   exact against rational/BigFloat references. Include order in
   `src/belownlogn/belownlogn.jl` is the dependency order.
   `bench/bench_belownlogn.jl` times it.
+- **`src/sqrtlog/`** is the November 2026 OpenAI pair "The logarithmic
+  exponent of integer multiplication on tapes" (Section 5) and "… of finite
+  Fourier transforms" (Sections 4–5), on the same log-RAM; `mul!` now
+  dispatches to it (`above_sqrtlog_cutoff`) instead of `src/belownlogn/`.
+  Where the current state is documented:
+  - the call bound, the certified template and exponent (`SQRTLOG_*`) and
+    the cutoff (`size_hypotheses_ok`): `certificate.jl`;
+  - the multiplier and Lemma 5.2's short transforms: `multiply.jl`,
+    `shortdft.jl`, `layers.jl`; the Walsh template and its recursion:
+    `predictor.jl`, `walsh.jl`, `walsh_layer.jl` (labels in `labels.jl`).
+
+  Same rules as `src/belownlogn/`: exact at every size, tests exact against
+  rational/BigFloat references, not tuned for speed. Below the paper's
+  sizes `Params` falls back to smaller axes (`paper_choice = false`), and
+  `Recursion` miniatures exercise the template recursion in tests.
 - `ext/NativeBigIntRandomExt.jl` is a weak-dependency extension (loaded when
   `Random` is available) providing `rand` over `NBig` ranges.
 
